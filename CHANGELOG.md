@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.14.0] - 2026-12-15
 
 ### Added
 - The `pyfabricops` command (also `python -m pyfabricops`), for the CI/CD
@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pyfabricops.cicd`, the modules behind the command.
 - `api_request` is overloaded for type checkers: with
   `return_result=True` it returns an `ApiResult`.
+- A CI/CD section in the docs: the setup of Fabric, Entra and the CI
+  platform, `environments.yml`, what a deployment does, the pipelines,
+  Fabric Apps, every command, and how to migrate from
+  pyfabricops-template.
 
 ### Changed
 - `pyyaml` is a dependency, for `environments.yml`.

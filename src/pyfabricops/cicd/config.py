@@ -555,7 +555,7 @@ def _read_all(folder: Path) -> list[Environment]:
             f"{LEGACY_NAME}/ holds one file per environment, which "
             f"{CONFIG_NAME} replaces: move each file under environments: "
             f"in {CONFIG_NAME}, by its name, then delete the folder (see "
-            "the README)."
+            "Migrating in the CI/CD docs of pyfabricops)."
         )
     config = folder / CONFIG_NAME
     if not config.is_file():

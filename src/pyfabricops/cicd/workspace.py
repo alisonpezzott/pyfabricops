@@ -1172,7 +1172,7 @@ def update_from_git(
             f"{environment}: could not read its Git status: {result.error}. "
             "The service principal needs Git credentials of its own on the "
             "workspace: run pyfabricops git-credentials once, with its "
-            "credentials (see the README)."
+            "credentials (see Before the first deploy in the CI/CD docs)."
         )
         return 1
     status = result.data or {}

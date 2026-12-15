@@ -91,28 +91,37 @@ See more details in the [authentication guide](authentication_guide.md)
 > Prepare your environment with the required variables according to your authentication method (GitHub Secrets, ADO Secrets, .env ...)
 
 
-## 🧩 Template repository
+## 🚀 CI/CD in two commands
 
-[pyfabricops-template](https://github.com/alisonpezzott/pyfabricops-template)
-is a repository to start a project from, with **Use this template** on
-GitHub or an import in Azure DevOps. Its script and pipelines, for GitHub
-Actions and Azure DevOps, deploy the items of a Fabric workspace to one
-workspace per environment, dev from `develop` and prod from `main`:
+From an empty folder, or the root of a repository:
 
-- each environment is a YAML file in `environments/`: its workspace, the
-  branch that deploys to it, the value set of its variable libraries, the
-  parameters of its semantic models and the connections that replace those
-  of dev;
+```bash
+pip install pyfabricops
+pyfabricops cicd-init
+```
+
+`cicd-init` asks for the platform (GitHub Actions or Azure DevOps) and the
+workspace, branch and tenant of each environment, then writes
+`environments.yml`, the pipelines and the files of the repository. The
+pipelines install pyfabricops from `requirements.txt` and run the
+`pyfabricops` command: the repository holds no script, and moving to a
+newer pyfabricops is one line and `pyfabricops cicd-init` again.
+
+- `environments.yml` holds what tells the environments apart: the
+  workspace and branch of each one, the value set of its variable
+  libraries, the parameters of its semantic models, the connections that
+  replace those of dev, and its Fabric Apps;
 - each run compares the repository with the workspace and sends only what
   differs, with no deployment state to keep;
 - with dev connected to Git, every item type pyfabricops deploys goes to
-  prod, mirrored databases included, the IDs of dev mapped to those of prod
-  with `WorkspaceIdMap`, and a run of `develop` updates dev from Git;
+  prod, mirrored databases included, the IDs of dev mapped to those of
+  prod, and a run of `develop` updates dev from Git;
 - with no workspace connected, the repository is the source of every
   environment, for variable libraries, semantic models and reports;
-- each workspace may be on a Fabric capacity or Pro.
+- `pyfabricops cicd-check` checks the repository and the access of the
+  service principal to each environment before the first run.
 
-Its README tells how to set it up and run it.
+See [CI/CD](cicd/index.md).
 
 
 ## 🧬 Project Structure  

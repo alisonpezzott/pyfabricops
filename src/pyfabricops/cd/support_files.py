@@ -122,7 +122,7 @@ def create_support_files():
     """
     Create support files with predefined content for PyFabricOps CI/CD operations.
 
-    .. deprecated:: 0.13.0
+    .. deprecated:: 0.14.0
         The branches.json flow these files serve gives way to
         environments.yml and the ``pyfabricops`` command; this function
         will be removed in 0.15.0.
