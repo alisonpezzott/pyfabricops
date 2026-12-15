@@ -1161,10 +1161,7 @@ def _remove_tree(path: Path) -> None:
         os.chmod(target, stat.S_IWRITE)
         function(target)
 
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_retry)
-    else:
-        shutil.rmtree(path, onerror=_retry)
+    shutil.rmtree(path, onexc=_retry)
 
 
 # ---------------------------------------------------------------------------

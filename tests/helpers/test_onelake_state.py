@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from types import SimpleNamespace
 from typing import Any
@@ -103,7 +103,7 @@ class FakeOneLake:
         self.blobs[url] = (
             content,
             etag,
-            changed or datetime.now(timezone.utc),
+            changed or datetime.now(UTC),
         )
         return etag
 
@@ -514,7 +514,7 @@ def test_an_unreadable_lock_holds_until_its_ttl_from_its_last_change(
         with _backend().lock("prod"):
             pass
 
-    hours_ago = datetime.now(timezone.utc) - timedelta(hours=3)
+    hours_ago = datetime.now(UTC) - timedelta(hours=3)
     onelake.fake.write(url, b"", changed=hours_ago)
     with _backend().lock("prod") as held:
         assert held.holder != "an unknown run"

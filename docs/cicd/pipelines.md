@@ -3,7 +3,7 @@
 `pyfabricops cicd-init` writes two pipelines for the platform you pick:
 `ci`, which checks every pull request with no secret, and `deploy`, which
 deploys. Both install pyfabricops from `requirements.txt` with pip, on
-Python 3.13, and call the `pyfabricops` command: the repository holds no
+Python 3.14, and call the `pyfabricops` command: the repository holds no
 script.
 
 ## ci

@@ -97,7 +97,7 @@ stages:
 
           - task: UsePythonVersion@0
             inputs:
-              versionSpec: "3.13"
+              versionSpec: "3.14"
 
           - task: Cache@2
             displayName: Restore the pip cache
@@ -147,7 +147,7 @@ stages:
 
                     - task: UsePythonVersion@0
                       inputs:
-                        versionSpec: "3.13"
+                        versionSpec: "3.14"
 
                     - task: Cache@2
                       displayName: Restore the pip cache

@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `pyyaml` is a dependency, for `environments.yml`.
 
+### Removed
+- Python 3.10 and 3.11: pyfabricops requires Python 3.12 or later. 3.10
+  is past its end of life; pip keeps installing 0.12.1 on 3.10 and 3.11,
+  such as in Fabric Runtime 1.3 (Python 3.11).
+
 ### Deprecated
 - `create_support_files()`, and the `branches.json` flow it writes, in
   favour of `environments.yml` and the `pyfabricops` command. It warns
