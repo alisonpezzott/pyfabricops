@@ -7,11 +7,17 @@ import io
 import zipfile
 from pathlib import Path
 
+import pytest
+
+import pyfabricops as pf
+from pyfabricops.cicd import credentials
+from pyfabricops.cicd.credentials import hide
 from pyfabricops.cicd.workspace import (
     SourceItem,
     app_definition,
     by_hand,
     fabric_apps,
+    require_workspace,
     unsupported,
 )
 
@@ -83,3 +89,12 @@ def test_without_ids_the_frontend_goes_as_it_is(tmp_path: Path) -> None:
     (part,) = app_definition(app, None)["parts"]
 
     assert base64.b64decode(part["payload"]) == b"PK as it is"
+
+
+def test_the_log_names_the_workspace_of_a_run_by_its_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(credentials, "_NAMES", {})
+    monkeypatch.setattr(pf, "resolve_workspace", lambda name: PROD_MODEL)
+    assert require_workspace("Sales - Prod", "prod") == PROD_MODEL
+    assert hide(f"workspace '{PROD_MODEL}'") == "workspace 'prod'"
