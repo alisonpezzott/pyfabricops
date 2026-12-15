@@ -8,7 +8,7 @@ import shutil
 import stat
 import subprocess
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -477,7 +477,7 @@ def test_a_folder_below_the_root_dates_an_unreadable_lock(
 ) -> None:
     """From its last change on the branch, so that it can expire."""
     _backend(checkout()).save("prod", _state())
-    hours_ago = datetime.now(timezone.utc) - timedelta(hours=3)
+    hours_ago = datetime.now(UTC) - timedelta(hours=3)
     _commit_to_branch(checkout(), "prod.lock", "{", date=hours_ago)
 
     with GitStateBackend(_items_folder(checkout())).lock("prod") as held:
@@ -842,7 +842,7 @@ def test_an_unreadable_lock_holds_until_its_ttl_from_its_last_change(
         with _backend(checkout()).lock("prod"):
             pass
 
-    hours_ago = datetime.now(timezone.utc) - timedelta(hours=3)
+    hours_ago = datetime.now(UTC) - timedelta(hours=3)
     _commit_to_branch(person, "prod.lock", "{", date=hours_ago)
     with _backend(checkout()).lock("prod") as held:
         assert held.holder != "an unknown run"

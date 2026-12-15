@@ -1,0 +1,730 @@
+"""Write the files of a repository that deploys with pyfabricops.
+
+``pyfabricops cicd-init`` asks a few questions (the CI platform, the
+workspace and branch of each environment, whether one is connected to Git,
+whether there are Fabric Apps) and writes ``environments.yml``, the
+pipelines and what goes with them, in an empty folder or a repository. It
+calls nothing outside the folder::
+
+    pyfabricops cicd-init
+    pyfabricops cicd-init --answers answers.yml --yes
+    pyfabricops cicd-init --dry-run
+
+In a repository that already has ``environments.yml`` it asks nothing: it
+reads that file and rewrites the pipelines, and the pyfabricops line of
+``requirements.txt``, for the version that runs it. That is how a
+repository moves to a newer pyfabricops. It never changes
+``environments.yml``, nor a file it does not own once it exists, such as
+``README.md``, ``tests/`` or ``fabric-workspace/``.
+
+``--answers`` takes the answers from a file: environments.yml as it
+should be, plus an ``init`` mapping::
+
+    init:
+      platform: github          # or azure
+      apps: false               # Fabric Apps from Rayfin projects in apps/
+    environments:
+      dev: { workspace: Sales-DEV, branch: develop, gitConnected: true }
+      prod: { workspace: Sales-PRD, branch: main }
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .._version import __version__
+from .config import (
+    CONFIG_NAME,
+    GUID,
+    NAME,
+    NOT_CONNECTED,
+    SOURCE_NAME,
+    Environment,
+    parse,
+)
+from .config import root as root_folder
+
+PLATFORMS = ("github", "azure")
+TEMPLATES = files("pyfabricops.cicd") / "templates"
+# The first line of each pipeline it writes, which cicd-check reads.
+MARK = "# Written by pyfabricops cicd-init {version}: run it again to update."
+MARKED = re.compile(r"^# Written by pyfabricops cicd-init (\S+):")
+# The pipelines of each platform: where they go, from which template.
+PIPELINES = {
+    "github": {
+        ".github/workflows/ci.yml": "github/ci.yml",
+        ".github/workflows/deploy.yml": "github/deploy.yml",
+    },
+    "azure": {
+        "azure-pipelines/ci.yml": "azure/ci.yml",
+        "azure-pipelines/deploy.yml": "azure/deploy.yml",
+    },
+}
+# What it writes once and leaves to the repository after.
+OWNED_BY_REPOSITORY = {
+    ".gitignore": "common/gitignore",
+    ".env.example": "common/env.example",
+    ".python-version": "common/python-version",
+    "pytest.ini": "common/pytest.ini",
+    "tests/README.md": "common/tests-README.md",
+    f"{SOURCE_NAME}/README.md": "common/fabric-workspace-README.md",
+}
+REQUIREMENTS = "requirements.txt"
+# What a repository made from pyfabricops-template holds that the command
+# replaces.
+LEGACY = (
+    "scripts",
+    "pyproject.toml",
+    "uv.lock",
+    ".github/workflows/template-quality.yml",
+)
+
+
+@dataclass
+class Answers:
+    """What the repository is: its platform, apps and environments."""
+
+    platform: str
+    apps: bool
+    # The content of environments.yml: apps, defaults and environments.
+    config: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def environments(self) -> dict[str, dict[str, Any]]:
+        """The environments of the configuration, by name."""
+        found = self.config.get("environments") or {}
+        return found if isinstance(found, dict) else {}
+
+
+@dataclass(frozen=True)
+class Change:
+    """A file to write, and why."""
+
+    path: str
+    content: str
+    # create, update or keep (already as it should be).
+    action: str
+
+
+# Writing environments.yml ---------------------------------------------------
+
+
+def scalar(value: Any) -> str:
+    """A value as YAML reads it back the same, plain when it can be."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    try:
+        if yaml.safe_load(f"k: {text}") == {"k": text}:
+            return text
+    except yaml.YAMLError:
+        pass
+    return json.dumps(text, ensure_ascii=False)
+
+
+def block(content: Mapping[str, Any], indent: int) -> list[str]:
+    """A mapping as YAML lines, indented."""
+    dumped = yaml.safe_dump(
+        dict(content),
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=1000,
+    )
+    return [" " * indent + line for line in dumped.splitlines()]
+
+
+HEADER = """\
+# Every environment this repository deploys to. Check it with
+# pyfabricops environments --check, and see pyfabricops deploy --help.
+# Names: lowercase letters, digits and "-"; each is also the name of an
+# environment of GitHub or Azure DevOps, with the credentials of its
+# service principal.
+"""
+
+APPS_COMMENT = """\
+# The Fabric Apps of the repository, one Rayfin project in apps/<name>/
+# each (see apps/README.md). An app is deployed only to the environments
+# that list it below, and only once its folder holds package.json."""
+
+NO_APPS = (
+    APPS_COMMENT
+    + """
+# apps:
+#   sales:
+#     item: Sales App            # the name of its item in each workspace
+"""
+)
+
+DEFAULTS_COMMENT = """\
+# What every environment deployed through the API has unless it says
+# otherwise: tenant, valueSet, parameters, connections and keep. valueSet
+# is the value set made active in every variable library after a
+# deployment: every library must have one of this exact name."""
+
+NO_DEFAULTS = (
+    DEFAULTS_COMMENT
+    + """
+# defaults:
+#   valueSet: Production
+"""
+)
+
+GIT_COMMENT = """\
+  # The environment Fabric Git integration writes: its workspace is
+  # connected to its branch, on the fabric-workspace folder. No run deploys
+  # its items; a run of its branch updates it from Git, and pyfabricops
+  # deploy reads its items to translate their IDs into those of the
+  # others."""
+
+TENANT_COMMENT = """\
+    # The tenant of the workspace. When given, a run whose credentials are
+    # of another tenant stops before it calls Fabric."""
+
+EXAMPLES = """\
+    # The text parameters of each semantic model, by model and parameter
+    # name. Quote every value: YAML reads 5432 as a number and yes as true.
+    # parameters:
+    #   Sales:
+    #     Server: "<server>.database.windows.net"
+
+    # The connection of this environment in place of each connection of
+    # dev, by name or ID, such as the source of a mirrored database.
+    # connections:
+    #   sql-erp-dev: sql-erp-prod
+
+    # The orphans --allow-deletions leaves in the workspace, as regular
+    # expressions matched against the whole display name.
+    # keep:
+    #   - "Sandbox .*"
+"""
+
+# The order of the keys of an environment in the file.
+ORDER = (
+    "workspace",
+    "branch",
+    "gitConnected",
+    "tenant",
+    "valueSet",
+    "parameters",
+    "connections",
+    "keep",
+    "apps",
+)
+
+
+def render_environment(
+    name: str, raw: Mapping[str, Any], examples: bool
+) -> list[str]:
+    """The lines of one environment, with what explains it."""
+    lines: list[str] = []
+    if raw.get("gitConnected"):
+        lines.append(GIT_COMMENT)
+    lines.append(f"  {name}:")
+    for key in ("workspace", "branch"):
+        if raw.get(key) is not None:
+            value = raw[key]
+            if isinstance(value, list):
+                lines += block({key: value}, 4)
+            else:
+                lines.append(f"    {key}: {scalar(value)}")
+    if raw.get("gitConnected"):
+        lines.append("    gitConnected: true")
+    lines.append(TENANT_COMMENT)
+    if raw.get("tenant"):
+        lines.append(f"    tenant: {scalar(raw['tenant'])}")
+    else:
+        lines.append("    # tenant: 00000000-0000-0000-0000-000000000000")
+    rest = {
+        k: raw[k]
+        for k in ORDER[4:]
+        if k in raw and raw[k] not in (None, {}, [])
+    }
+    rest.update(
+        {k: v for k, v in raw.items() if k not in ORDER and v is not None}
+    )
+    if rest:
+        lines += block(rest, 4)
+    if examples and not raw.get("gitConnected") and not rest:
+        lines.append("")
+        lines.append(EXAMPLES.rstrip("\n"))
+    return lines
+
+
+def render(config: Mapping[str, Any]) -> str:
+    """environments.yml for a configuration, with comments."""
+    parts = [HEADER]
+    apps = config.get("apps")
+    if apps:
+        parts.append(APPS_COMMENT + "\n" + "\n".join(block({"apps": apps}, 0)))
+    else:
+        parts.append(NO_APPS.rstrip("\n"))
+    defaults = config.get("defaults")
+    if defaults:
+        parts.append(
+            DEFAULTS_COMMENT
+            + "\n"
+            + "\n".join(block({"defaults": defaults}, 0))
+        )
+    else:
+        parts.append(NO_DEFAULTS.rstrip("\n"))
+    lines = ["environments:"]
+    examples = True
+    for index, (name, raw) in enumerate(
+        (config.get("environments") or {}).items()
+    ):
+        if index:
+            lines.append("")
+        lines += render_environment(name, raw or {}, examples)
+        if not (raw or {}).get("gitConnected"):
+            examples = False
+    parts.append("\n".join(lines))
+    return "\n\n".join(parts) + "\n"
+
+
+# Writing the pipelines ------------------------------------------------------
+
+
+def template(name: str) -> str:
+    """The text of a template of the package."""
+    return (TEMPLATES / name).read_text(encoding="utf-8")
+
+
+def azure_list(text: str, names: Sequence[str]) -> str:
+    """deploy.yml of Azure DevOps with these names in its environments."""
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == "- name: environments"
+        ),
+        None,
+    )
+    if start is None:
+        raise SystemExit("azure-pipelines/deploy.yml: no environments list.")
+    default = next(
+        i for i in range(start, len(lines)) if lines[i].strip() == "default:"
+    )
+    indent = lines[default][
+        : len(lines[default]) - len(lines[default].lstrip())
+    ]
+    end = default + 1
+    while (
+        end < len(lines)
+        and lines[end].strip().startswith("- ")
+        and (len(lines[end]) - len(lines[end].lstrip()) > len(indent))
+    ):
+        end += 1
+    items = [f"{indent}  - {name}\n" for name in names]
+    return "".join(lines[: default + 1] + items + lines[end:])
+
+
+def pipeline(
+    platform: str, source: str, environments: Sequence[Environment]
+) -> str:
+    """A pipeline of the platform, marked with the version that wrote it."""
+    text = template(source)
+    if source == "azure/deploy.yml":
+        text = azure_list(text, [e.name for e in environments if e.branches])
+    return MARK.format(version=__version__) + "\n" + text
+
+
+def requirements(current: str | None, requirement: str) -> str:
+    """requirements.txt with this pyfabricops line, the others kept."""
+    header = (
+        "# What every run of the pipelines installs. A change here deploys\n"
+        "# every environment again; pyfabricops cicd-init writes the\n"
+        "# pyfabricops line, and keeps the others, such as what your tests\n"
+        "# need.\n"
+    )
+    if current is None:
+        return f"{header}{requirement}\n"
+    lines = current.splitlines()
+    pyfabricops = re.compile(r"^\s*pyfabricops\b", re.IGNORECASE)
+    if any(pyfabricops.match(line) for line in lines):
+        lines = [
+            requirement if pyfabricops.match(line) else line for line in lines
+        ]
+    else:
+        lines.append(requirement)
+    return "\n".join(lines) + "\n"
+
+
+def readme(
+    answers: Answers, environments: Sequence[Environment], title: str
+) -> str:
+    """The README of the repository: what it holds, and what is left."""
+    rows = {
+        "github": "| `.github/workflows/` | The CI of each pull request, "
+        "and the deploy of each branch |\n",
+        "azure": "| `azure-pipelines/` | The CI of each pull request, and "
+        "the deploy of each branch |\n",
+    }
+    text = template("common/README.md")
+    text = text.replace("@@TITLE@@", title)
+    text = text.replace(
+        "@@APPS_ROW@@",
+        "| `apps/` | The Fabric Apps, one Rayfin project each |\n"
+        if answers.apps
+        else "",
+    )
+    text = text.replace("@@PIPELINES_ROW@@", rows[answers.platform])
+    steps = "\n".join(
+        f"{n}. {step}"
+        for n, step in enumerate(next_steps(answers, environments), 1)
+    )
+    return text.replace("@@STEPS@@", steps)
+
+
+def next_steps(
+    answers: Answers, environments: Sequence[Environment]
+) -> list[str]:
+    """What is left to do outside the repository, step by step."""
+    deployed = [e for e in environments if e.branches]
+    names = ", ".join(e.name for e in deployed) or "none"
+    steps = [
+        "A service principal per tenant, a Contributor of the workspaces of "
+        "its environments, with Fabric API access allowed for service "
+        "principals in the tenant settings of Fabric.",
+    ]
+    if answers.platform == "github":
+        steps += [
+            f"A GitHub environment per environment ({names}), with the "
+            "secrets FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET of "
+            "its service principal (Settings > Environments).",
+        ]
+    else:
+        steps += [
+            "A variable group per environment, named fabric-<environment> "
+            f"({', '.join(f'fabric-{e.name}' for e in deployed)}), with "
+            "FAB-TENANT-ID, FAB-CLIENT-ID and FAB-CLIENT-SECRET, this one "
+            "secret (Pipelines > Library).",
+            f"An environment per environment ({names}), with an Exclusive "
+            "Lock check, and an approval on production (Pipelines > "
+            "Environments).",
+            "The pipelines azure-pipelines/deploy.yml and "
+            "azure-pipelines/ci.yml (Pipelines > New pipeline > Existing "
+            "Azure Pipelines YAML file), the CI one as the Build Validation "
+            "of each branch that deploys.",
+        ]
+    connected = next((e for e in environments if e.git_connected), None)
+    if connected is not None:
+        branch = connected.branches[0] if connected.branches else "its branch"
+        steps += [
+            f"The workspace of {connected.name} connected to Git, on the "
+            f"branch {branch} and the folder {SOURCE_NAME} (Workspace "
+            "settings > Git integration), and the service principal of "
+            f"{connected.name} given Git credentials on it: "
+            f"pyfabricops git-credentials, with its credentials in .env.",
+        ]
+    steps += [
+        "For each semantic model that imports data, a shareable cloud "
+        "connection to its source in each environment, of which the "
+        "service principal is a user.",
+    ]
+    return steps
+
+
+# Asking -------------------------------------------------------------------
+
+
+class Prompter:
+    """Asks the questions, with a default for each."""
+
+    def __init__(
+        self,
+        read: Callable[[str], str] = input,
+        say: Callable[[str], None] = print,
+    ) -> None:
+        self.read = read
+        self.say = say
+
+    def text(
+        self,
+        question: str,
+        default: str | None = None,
+        required: bool = True,
+        check: Callable[[str], str | None] | None = None,
+    ) -> str:
+        """A line of text; blank takes the default."""
+        hint = f" [{default}]" if default else ""
+        while True:
+            answer = self.read(f"{question}{hint}: ").strip() or default or ""
+            if not answer and required:
+                self.say("  An answer is needed.")
+                continue
+            problem = check(answer) if (check and answer) else None
+            if problem:
+                self.say(f"  {problem}")
+                continue
+            return answer
+
+    def yes(self, question: str, default: bool) -> bool:
+        """Yes or no."""
+        hint = "Y/n" if default else "y/N"
+        while True:
+            answer = self.read(f"{question} [{hint}]: ").strip().lower()
+            if not answer:
+                return default
+            if answer in ("y", "yes", "s", "sim"):
+                return True
+            if answer in ("n", "no", "nao", "não"):
+                return False
+            self.say("  Answer y or n.")
+
+    def choice(
+        self, question: str, options: Sequence[str], default: str
+    ) -> str:
+        """One of some options."""
+        listed = "/".join(options)
+        return self.text(
+            f"{question} ({listed})",
+            default,
+            check=lambda a: None if a in options else f"One of {listed}.",
+        )
+
+
+def _name(taken: Sequence[str]) -> Callable[[str], str | None]:
+    """A check of a new name: its form, and that it is free."""
+
+    def check(answer: str) -> str | None:
+        if not NAME.fullmatch(answer):
+            return "Lowercase letters, digits and '-'."
+        if answer in taken:
+            return f"{answer} is taken."
+        return None
+
+    return check
+
+
+def _tenant(answer: str) -> str | None:
+    """A check of a tenant ID."""
+    return None if GUID.fullmatch(answer) else "The ID of a tenant (a GUID)."
+
+
+def ask_environment(ask: Prompter, name: str, branch: str) -> dict[str, Any]:
+    """The workspace, branch and tenant of an environment."""
+    result: dict[str, Any] = {
+        "workspace": ask.text(f"  Workspace of {name} (name or ID)"),
+        "branch": ask.text(f"  Branch that deploys to {name}", branch),
+    }
+    tenant = ask.text(
+        f"  Tenant of {name} (ID; blank: not checked)",
+        required=False,
+        check=_tenant,
+    )
+    if tenant:
+        result["tenant"] = tenant.lower()
+    return result
+
+
+def ask_answers(ask: Prompter) -> Answers:
+    """The answers, asked one by one."""
+    platform = ask.choice("CI platform", PLATFORMS, "github")
+    environments: dict[str, dict[str, Any]] = {}
+    for name, branch in (("dev", "develop"), ("prod", "main")):
+        ask.say(f"\nEnvironment {name}")
+        environments[name] = ask_environment(ask, name, branch)
+    while ask.yes(
+        "\nAdd an environment? (each client on the same branch is one more)",
+        False,
+    ):
+        name = ask.text("  Name", check=_name(list(environments)))
+        environments[name] = ask_environment(ask, name, "main")
+    if ask.yes(
+        "\nIs one of them connected to Git (Fabric Git integration)?", True
+    ):
+        connected = ask.choice(
+            "Which one", list(environments), next(iter(environments))
+        )
+        environments[connected]["gitConnected"] = True
+    apps = ask.yes("Fabric Apps from Rayfin projects in apps/?", False)
+    return Answers(platform, apps, {"environments": environments})
+
+
+# Reading what there is ------------------------------------------------------
+
+
+def from_answers(text: str) -> Answers:
+    """The answers of a file: environments.yml with an init mapping."""
+    loaded = yaml.safe_load(text) or {}
+    if not isinstance(loaded, dict):
+        raise SystemExit("The answers are not a mapping.")
+    init = loaded.pop("init", None) or {}
+    if not isinstance(init, dict):
+        raise SystemExit("init of the answers is not a mapping.")
+    unknown = set(init) - {"platform", "apps"}
+    if unknown:
+        raise SystemExit(f"init: unknown key {', '.join(sorted(unknown))}.")
+    platform = init.get("platform", "github")
+    if platform not in PLATFORMS:
+        raise SystemExit(f"init: platform is one of {', '.join(PLATFORMS)}.")
+    apps = bool(init.get("apps", bool(loaded.get("apps"))))
+    return Answers(platform=platform, apps=apps, config=loaded)
+
+
+def platform_of(root: Path) -> str | None:
+    """github or azure, by the pipelines the repository holds, if one."""
+    github = (root / ".github" / "workflows" / "deploy.yml").is_file()
+    azure = (root / "azure-pipelines" / "deploy.yml").is_file()
+    if github != azure:
+        return "github" if github else "azure"
+    return None
+
+
+def existing(root: Path, platform: str | None) -> Answers:
+    """The answers a repository with environments.yml gives."""
+    text = (root / CONFIG_NAME).read_text(encoding="utf-8-sig")
+    config = yaml.safe_load(text) or {}
+    found = platform or platform_of(root)
+    if found is None:
+        raise SystemExit(
+            "The repository holds the pipelines of no platform, or of both: "
+            "name one with --platform github or --platform azure."
+        )
+    apps = bool(config.get("apps")) or (root / "apps").is_dir()
+    return Answers(found, apps, config)
+
+
+# Writing --------------------------------------------------------------------
+
+
+def changes(
+    answers: Answers, root: Path, requirement: str, config_text: str | None
+) -> list[Change]:
+    """What to write: each file, and whether it is new or changes."""
+    environments = parse(config_text or render(answers.config))
+    wanted: dict[str, str] = {}
+    owned: dict[str, str] = {}
+    if config_text is None:
+        owned[CONFIG_NAME] = render(answers.config)
+    for path, source in PIPELINES[answers.platform].items():
+        wanted[path] = pipeline(answers.platform, source, environments)
+    current = root / REQUIREMENTS
+    wanted[REQUIREMENTS] = requirements(
+        current.read_text(encoding="utf-8") if current.is_file() else None,
+        requirement,
+    )
+    owned["README.md"] = readme(answers, environments, root.name)
+    for path, source in OWNED_BY_REPOSITORY.items():
+        owned[path] = template(source)
+    if answers.apps:
+        owned["apps/README.md"] = template("apps/README.md")
+
+    result: list[Change] = []
+    for path, content in owned.items():
+        if not (root / path).exists():
+            result.append(Change(path, content, "create"))
+    for path, content in wanted.items():
+        file = root / path
+        if not file.is_file():
+            result.append(Change(path, content, "create"))
+        elif file.read_text(encoding="utf-8") != content:
+            result.append(Change(path, content, "update"))
+        else:
+            result.append(Change(path, content, "keep"))
+    return sorted(result, key=lambda c: c.path)
+
+
+def write(root: Path, planned: Sequence[Change]) -> None:
+    """Write each file that is new or changes."""
+    for change in planned:
+        if change.action == "keep":
+            continue
+        file = root / change.path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        # LF, as Git keeps it and the agents of the pipelines read it.
+        with open(file, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(change.content)
+
+
+def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
+    """Write the files of the repository; 0 when written or nothing to do."""
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description="Write environments.yml, the pipelines and what goes "
+        "with them, for a repository that deploys with pyfabricops.",
+    )
+    parser.add_argument(
+        "--answers", type=Path, help="take the answers from this file"
+    )
+    parser.add_argument(
+        "--platform",
+        choices=PLATFORMS,
+        help="the CI platform, when environments.yml exists already",
+    )
+    parser.add_argument(
+        "--requirement",
+        default=f"pyfabricops=={__version__}",
+        help="the pyfabricops line of requirements.txt. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="show, write nothing"
+    )
+    parser.add_argument(
+        "--yes", action="store_true", help="write without asking to confirm"
+    )
+    args = parser.parse_args(argv)
+    ask = Prompter()
+    root = root_folder()
+    config_text: str | None = None
+    if (root / CONFIG_NAME).is_file():
+        if args.answers:
+            parser.error(
+                f"{root / CONFIG_NAME} exists: it gives the answers, so "
+                "--answers is not taken."
+            )
+        answers = existing(root, args.platform)
+        config_text = (root / CONFIG_NAME).read_text(encoding="utf-8-sig")
+        ask.say(f"Reading {CONFIG_NAME} of {root}.")
+    elif args.answers:
+        answers = from_answers(args.answers.read_text(encoding="utf-8"))
+    elif args.yes:
+        parser.error("--yes without --answers: nothing to answer with.")
+    else:
+        answers = ask_answers(ask)
+    for raw in answers.environments.values():
+        if isinstance(raw, dict) and raw.get("gitConnected"):
+            for key in NOT_CONNECTED:
+                raw.pop(key, None)
+
+    planned = changes(answers, root, args.requirement, config_text)
+    environments = parse(config_text or render(answers.config))
+    ask.say("")
+    for change in planned:
+        ask.say(f"  {change.action:<7} {change.path}")
+    legacy = [path for path in LEGACY if (root / path).exists()]
+    if legacy:
+        ask.say(
+            "\nFrom pyfabricops-template, and replaced by the pyfabricops "
+            f"command: {', '.join(legacy)}. Delete them with git rm -r."
+        )
+    if all(c.action == "keep" for c in planned):
+        ask.say("\nNothing to write.")
+        return 0
+    if args.dry_run:
+        ask.say("\nDry run: nothing written.")
+        return 0
+    if not args.yes and not ask.yes("\nWrite these files?", True):
+        ask.say("Nothing written.")
+        return 1
+    write(root, planned)
+    steps = "\n".join(
+        f"{n}. {step}"
+        for n, step in enumerate(next_steps(answers, environments), 1)
+    )
+    ask.say(
+        f"\nWritten. Before the first deploy (also in README.md):\n{steps}"
+        "\n\nThen: pyfabricops cicd-check, and push."
+    )
+    return 0

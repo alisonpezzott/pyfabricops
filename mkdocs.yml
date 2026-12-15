@@ -7,6 +7,15 @@ edit_uri: tree/main/docs
 
 nav:
   - Home: index.md
+  - CI/CD:
+    - Overview: cicd/index.md
+    - Before the first deploy: cicd/setup.md
+    - environments.yml: cicd/environments.md
+    - What a deployment does: cicd/deployment.md
+    - The pipelines: cicd/pipelines.md
+    - Fabric Apps: cicd/fabric-apps.md
+    - Commands: cicd/commands.md
+    - Migrating: cicd/migrating.md
   - Functions:
     - API: 
       - API: functions/api/api.md
@@ -14,7 +23,7 @@ nav:
       - Authentication Guide: authentication_guide.md
       - Scopes: functions/api/scopes.md
     - CD (Continuous Deployment):
-      - Support files: functions/cd/support_files.md
+      - Support files (deprecated): functions/cd/support_files.md
     - Core:
       - Capacities: functions/core/capacities.md
       - Connections: functions/core/connections.md
@@ -81,9 +90,12 @@ theme:
   favicon: assets/logo.png
 
 markdown_extensions:
+  - admonition
   - attr_list
   - pymdownx.highlight
   - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
 
 extra_css:
   - stylesheets/extra.css

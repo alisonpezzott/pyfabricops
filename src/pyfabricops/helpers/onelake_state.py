@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from contextlib import AbstractContextManager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import requests
@@ -474,4 +474,4 @@ def _last_modified(response: requests.Response) -> datetime:
     try:
         return parsedate_to_datetime(response.headers["Last-Modified"])
     except (KeyError, TypeError, ValueError):
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)

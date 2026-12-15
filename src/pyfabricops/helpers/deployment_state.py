@@ -41,7 +41,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
@@ -267,7 +267,7 @@ class DeploymentLock:
         Returns:
             DeploymentLock: The lock, not taken yet.
         """
-        now = datetime.now(timezone.utc).replace(microsecond=0)
+        now = datetime.now(UTC).replace(microsecond=0)
         return cls(
             environment=environment,
             lock_id=uuid.uuid4().hex,
@@ -279,7 +279,7 @@ class DeploymentLock:
     @property
     def expired(self) -> bool:
         """Whether another run may take the lock over."""
-        return _parse_utc(self.expires_at_utc) <= datetime.now(timezone.utc)
+        return _parse_utc(self.expires_at_utc) <= datetime.now(UTC)
 
     def describe(self) -> str:
         """
@@ -434,7 +434,7 @@ class DeploymentJournal:
             workspace=workspace,
             run_id=uuid.uuid4().hex,
             source_commit=source_commit,
-            started_at_utc=_utc_text(datetime.now(timezone.utc)),
+            started_at_utc=_utc_text(datetime.now(UTC)),
             entries=resumed.entries if resumed is not None else (),
         )
 
@@ -467,7 +467,7 @@ class DeploymentJournal:
         """
         return replace(
             self,
-            finished_at_utc=_utc_text(datetime.now(timezone.utc)),
+            finished_at_utc=_utc_text(datetime.now(UTC)),
             ok=ok,
         )
 
@@ -943,7 +943,7 @@ def _unknown_lock(
     Caught while it is written, or left half written, it counts as held by
     an unknown run for ``ttl`` seconds from its last change.
     """
-    since = changed.astimezone(timezone.utc).replace(microsecond=0)
+    since = changed.astimezone(UTC).replace(microsecond=0)
     return DeploymentLock(
         environment=environment,
         lock_id="",
@@ -996,7 +996,7 @@ class _LocalLocks:
         except (ValueError, ConfigurationError):
             lock = _unknown_lock(
                 environment,
-                datetime.fromtimestamp(changed, timezone.utc),
+                datetime.fromtimestamp(changed, UTC),
                 self._ttl,
             )
         return lock, lock.lock_id
@@ -1117,6 +1117,4 @@ def _parse_utc(text: str) -> datetime:
     Raises:
         ValueError: If the text is not such a time.
     """
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(
-        tzinfo=timezone.utc
-    )
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)

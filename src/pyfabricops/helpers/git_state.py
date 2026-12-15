@@ -25,7 +25,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..utils.exceptions import ConfigurationError, RequestError
@@ -628,8 +628,8 @@ class GitStateBackend:
             )
             seconds = found.stdout.decode("ascii").strip()
             if found.returncode == 0 and seconds.isdigit():
-                return datetime.fromtimestamp(int(seconds), timezone.utc)
-        return datetime.now(timezone.utc)
+                return datetime.fromtimestamp(int(seconds), UTC)
+        return datetime.now(UTC)
 
     def _check_setup(self) -> None:
         """

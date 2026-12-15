@@ -54,8 +54,6 @@ body:
         - "3.14"
         - "3.13"
         - "3.12"
-        - "3.11"
-        - "3.10"
         - Other (describe in additional context)
     validations:
       required: true
