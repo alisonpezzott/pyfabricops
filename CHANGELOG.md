@@ -5,7 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.14.0] - 2026-12-15
+
+### Added
+- The `pyfabricops` command (also `python -m pyfabricops`), for the CI/CD
+  of a repository whose `environments.yml` says where each branch
+  deploys. It runs what the scripts of pyfabricops-template did, so a
+  pipeline installs pyfabricops instead of carrying `scripts/`:
+  `deploy` (was `scripts/deploy.py`), `deploy-app`
+  (`scripts/deploy_app.py`), `resolve` (`scripts/resolve.py`),
+  `environments` (`scripts/environments.py`), `export-apps`
+  (`scripts/export_apps.py`) and `git-credentials`
+  (`scripts/setup_git_credentials.py`), each with the options it had.
+  The repository is the nearest folder, from the current one up, that
+  holds `environments.yml`, or the one `--root` names.
+- `pyfabricops cicd-init`: writes a repository that deploys with
+  pyfabricops, in an empty folder, from a few questions or `--answers`:
+  `environments.yml`, the pipelines of GitHub Actions or Azure DevOps,
+  `requirements.txt` pinned to the version that runs it, and an empty
+  `tests/`. In a repository with `environments.yml` it asks nothing and
+  rewrites the pipelines and the pyfabricops line of `requirements.txt`,
+  which is how a repository moves to a newer version; it never changes a
+  file it does not own once it exists.
+- `pyfabricops cicd-check`: checks the files of the repository and, with
+  the credentials of `.env.<environment>` or `.env`, the sign-in, tenant
+  and workspace of each environment, and the Git connection and Git
+  credentials of the one connected to Git. `--offline` checks the files
+  only; `--plan` also runs `pyfabricops deploy --plan`. It changes
+  nothing.
+- `pyfabricops.cicd`, the modules behind the command.
+- `api_request` is overloaded for type checkers: with
+  `return_result=True` it returns an `ApiResult`.
+- A CI/CD section in the docs: the setup of Fabric, Entra and the CI
+  platform, `environments.yml`, what a deployment does, the pipelines,
+  Fabric Apps, every command, and how to migrate from
+  pyfabricops-template.
+
+### Changed
+- `pyyaml` is a dependency, for `environments.yml`.
+
+### Removed
+- Python 3.10 and 3.11: pyfabricops requires Python 3.12 or later. 3.10
+  is past its end of life; pip keeps installing 0.12.1 on 3.10 and 3.11,
+  such as in Fabric Runtime 1.3 (Python 3.11).
+
+### Deprecated
+- `create_support_files()`, and the `branches.json` flow it writes, in
+  favour of `environments.yml` and the `pyfabricops` command. It warns
+  now and goes away in 0.15.0.
 
 ---
 

@@ -1,0 +1,84 @@
+# CI: checks every pull request. Needs no secret and touches no workspace:
+# the semantic models of the apps are bound to placeholder IDs, as
+# `fabric-app-data generate` only writes IDs into the bundle and calls
+# nothing; deploy.yml binds the real ones.
+#
+# environments.yml is always checked; the tests of tests/ once it holds one
+# (tests/test_*.py); the steps of the apps once apps/ holds one
+# (apps/<name>/package.json), for each app. The pyfabricops command is
+# checked where it comes from, the pyfabricops package.
+#
+# No paths filter: "check" is a required status of the branches that
+# deploy, and a workflow skipped by a filter never reports it, which would
+# block a pull request that only changes docs.
+
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install pyfabricops
+        run: pip install --quiet -r requirements.txt "pytest>=8"
+
+      - name: environments.yml
+        run: pyfabricops environments --check
+
+      # Exit code 5: pytest found no test, as when tests/ holds none.
+      - name: Tests of tests/
+        run: |
+          if [ -d tests ]; then
+            pytest -q tests || [ $? -eq 5 ]
+          fi
+
+      - name: Apps in apps/
+        id: apps
+        run: |
+          apps=""
+          for package in apps/*/package.json; do
+            [ -f "$package" ] && apps="$apps $(basename "$(dirname "$package")")"
+          done
+          echo "list=${apps# }" >> "$GITHUB_OUTPUT"
+          echo "Apps in apps/: ${apps:- none}"
+
+      - uses: actions/setup-node@v5
+        if: steps.apps.outputs.list != ''
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/*/package-lock.json
+
+      # src/fabric.generated.ts is gitignored; the tests and the build of an
+      # app import it.
+      - name: Check the apps (lint, types, tests, build)
+        if: steps.apps.outputs.list != ''
+        env:
+          APPS: ${{ steps.apps.outputs.list }}
+        run: |
+          pyfabricops deploy-app --bind-only --placeholder
+          for app in $APPS; do
+            echo "::group::$app"
+            cd "apps/$app"
+            npm ci --no-audit --no-fund
+            # Not blocking: an app template may ship with a known lint error.
+            npm run lint || echo "::warning::$app: npm run lint failed."
+            npx tsc -b
+            npm test
+            npm run build:fabric
+            cd - > /dev/null
+            echo "::endgroup::"
+          done

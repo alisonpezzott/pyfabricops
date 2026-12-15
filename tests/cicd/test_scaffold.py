@@ -1,0 +1,253 @@
+"""Tests of scaffold.py: the files pyfabricops cicd-init writes."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import yaml
+
+from pyfabricops import __version__
+from pyfabricops.cicd import config
+from pyfabricops.cicd.check import check_repository
+from pyfabricops.cicd.scaffold import (
+    MARKED,
+    Answers,
+    Prompter,
+    ask_answers,
+    main,
+    render,
+    requirements,
+)
+
+ANSWERS = """
+init:
+  platform: {platform}
+  apps: {apps}
+environments:
+  dev: {{ workspace: Sales-DEV, branch: develop, gitConnected: true }}
+  prod: {{ workspace: Sales-PRD, branch: main }}
+  client-b: {{ workspace: Sales-B, branch: main, tenant: {tenant} }}
+"""
+TENANT = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.fixture
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """An empty folder, the current one, as the repository."""
+    monkeypatch.chdir(tmp_path)
+    config.set_root(None)
+    yield tmp_path
+    config.set_root(None)
+
+
+def init(folder: Path, platform: str, apps: bool) -> int:
+    """Run cicd-init with answers from a file."""
+    answers = folder.parent / f"answers-{folder.name}.yml"
+    answers.write_text(
+        ANSWERS.format(
+            platform=platform, apps=str(apps).lower(), tenant=TENANT
+        ),
+        encoding="utf-8",
+    )
+    return main(["--answers", str(answers), "--yes"])
+
+
+def files(folder: Path) -> dict[str, str]:
+    """Every file of the folder, by path, with its text."""
+    return {
+        p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(folder.rglob("*"))
+        if p.is_file()
+    }
+
+
+@pytest.mark.parametrize("platform", ["github", "azure"])
+@pytest.mark.parametrize("apps", [True, False])
+def test_an_empty_folder_gets_a_whole_repository(
+    folder: Path, platform: str, apps: bool
+) -> None:
+    assert init(folder, platform, apps) == 0
+    written = files(folder)
+    pipelines = (
+        [".github/workflows/ci.yml", ".github/workflows/deploy.yml"]
+        if platform == "github"
+        else ["azure-pipelines/ci.yml", "azure-pipelines/deploy.yml"]
+    )
+    expected = {
+        "environments.yml",
+        "requirements.txt",
+        "README.md",
+        ".gitignore",
+        ".env.example",
+        ".python-version",
+        "pytest.ini",
+        "tests/README.md",
+        "fabric-workspace/README.md",
+        *pipelines,
+    } | ({"apps/README.md"} if apps else set())
+    assert set(written) == expected
+    for path in pipelines:
+        first = written[path].partition("\n")[0]
+        match = MARKED.match(first)
+        assert match is not None and match.group(1) == __version__
+        assert "scripts/" not in written[path]
+        yaml.safe_load(written[path])
+    assert f"pyfabricops=={__version__}" in written["requirements.txt"]
+    environments = config.parse(written["environments.yml"])
+    assert [e.name for e in environments] == ["client-b", "dev", "prod"]
+    assert next(e for e in environments if e.name == "dev").git_connected
+    checks, _ = check_repository(folder)
+    assert [c for c in checks if c.status != "pass"] == []
+
+
+def test_azure_lists_the_environments_a_branch_deploys_to(
+    folder: Path,
+) -> None:
+    init(folder, "azure", False)
+    deploy = yaml.safe_load(
+        (folder / "azure-pipelines" / "deploy.yml").read_text("utf-8")
+    )
+    listed = next(
+        p["default"]
+        for p in deploy["parameters"]
+        if p["name"] == "environments"
+    )
+    assert listed == ["client-b", "dev", "prod"]
+
+
+def test_a_second_run_writes_nothing(
+    folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init(folder, "github", True)
+    before = files(folder)
+    capsys.readouterr()
+    assert main(["--yes"]) == 0
+    assert "Nothing to write." in capsys.readouterr().out
+    assert files(folder) == before
+
+
+def test_a_repository_keeps_its_files_and_requirements(
+    folder: Path,
+) -> None:
+    init(folder, "azure", False)
+    (folder / "README.md").write_text("# Ours\n", encoding="utf-8")
+    (folder / "environments.yml").write_text(
+        (folder / "environments.yml").read_text("utf-8") + "# ours\n",
+        encoding="utf-8",
+    )
+    (folder / "requirements.txt").write_text(
+        "pyfabricops==0.0.1\npytest-xdist\n", encoding="utf-8"
+    )
+    deploy = folder / "azure-pipelines" / "deploy.yml"
+    deploy.write_text("# old\n", encoding="utf-8")
+    assert main(["--yes"]) == 0
+    assert (folder / "README.md").read_text("utf-8") == "# Ours\n"
+    assert (
+        (folder / "environments.yml").read_text("utf-8").endswith("# ours\n")
+    )
+    assert (folder / "requirements.txt").read_text("utf-8").splitlines() == [
+        f"pyfabricops=={__version__}",
+        "pytest-xdist",
+    ]
+    assert MARKED.match(deploy.read_text("utf-8"))
+
+
+def test_a_repository_of_the_template_is_told_what_to_delete(
+    folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init(folder, "github", False)
+    (folder / "scripts").mkdir()
+    (folder / "uv.lock").write_text("", encoding="utf-8")
+    capsys.readouterr()
+    main(["--yes"])
+    out = capsys.readouterr().out
+    assert "scripts, uv.lock" in out
+    assert (folder / "scripts").is_dir()
+
+
+def test_answers_are_refused_when_environments_yml_exists(
+    folder: Path,
+) -> None:
+    init(folder, "github", False)
+    with pytest.raises(SystemExit):
+        init(folder, "github", False)
+
+
+def test_the_platform_is_asked_for_when_the_repository_has_none(
+    folder: Path,
+) -> None:
+    (folder / "environments.yml").write_text(
+        "environments:\n  prod: { workspace: p, branch: main }\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="--platform"):
+        main(["--yes"])
+    assert main(["--yes", "--platform", "azure"]) == 0
+    assert (folder / "azure-pipelines" / "deploy.yml").is_file()
+
+
+def test_a_dry_run_writes_nothing(folder: Path) -> None:
+    answers = folder.parent / "answers.yml"
+    answers.write_text(
+        ANSWERS.format(platform="github", apps="false", tenant=TENANT),
+        encoding="utf-8",
+    )
+    assert main(["--answers", str(answers), "--dry-run"]) == 0
+    assert files(folder) == {}
+
+
+def test_the_requirement_can_name_a_branch(folder: Path) -> None:
+    answers = folder.parent / "answers.yml"
+    answers.write_text(
+        ANSWERS.format(platform="github", apps="false", tenant=TENANT),
+        encoding="utf-8",
+    )
+    spec = "pyfabricops @ git+https://github.com/o/r@branch"
+    main(["--answers", str(answers), "--yes", "--requirement", spec])
+    assert spec in (folder / "requirements.txt").read_text("utf-8")
+
+
+def test_requirements_add_pyfabricops_when_missing() -> None:
+    assert requirements("pytest\n", "pyfabricops==1.0") == (
+        "pytest\npyfabricops==1.0\n"
+    )
+
+
+def test_the_questions_give_the_answers() -> None:
+    replies = iter(
+        [
+            "azure",  # platform
+            "Sales-DEV",  # dev workspace
+            "",  # dev branch: develop
+            "",  # dev tenant: none
+            "Sales-PRD",  # prod workspace
+            "",  # prod branch: main
+            TENANT.upper(),  # prod tenant
+            "",  # add an environment: no
+            "",  # connected to Git: yes
+            "",  # which one: dev
+            "y",  # Fabric Apps
+        ]
+    )
+    answers = ask_answers(Prompter(read=lambda _: next(replies), say=print))
+    assert answers == Answers(
+        "azure",
+        True,
+        {
+            "environments": {
+                "dev": {
+                    "workspace": "Sales-DEV",
+                    "branch": "develop",
+                    "gitConnected": True,
+                },
+                "prod": {
+                    "workspace": "Sales-PRD",
+                    "branch": "main",
+                    "tenant": TENANT,
+                },
+            }
+        },
+    )
+    config.parse(render(answers.config))

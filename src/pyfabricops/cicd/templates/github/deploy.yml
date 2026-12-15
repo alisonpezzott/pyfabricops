@@ -1,0 +1,185 @@
+# Deploys the workspace and the Fabric Apps of every environment of a
+# branch, as environments.yml says (pyfabricops environments).
+#
+# A first job, with no secret, asks pyfabricops resolve what changed since
+# the last run that succeeded on this branch, and in which environments:
+# the workspace (fabric-workspace/), the apps (apps/<name>/) or both. Then
+# one job per environment, in the GitHub environment of the same name,
+# deploys the workspace first and the apps after, as an app reads the
+# semantic models of the workspace. A change to an app installs Node.js
+# and compares no workspace; a change to the workspace installs no Node.js.
+# A branch of no environment deploys nothing, and so does a run where
+# nothing changed. The environment connected to Git, dev by default, is
+# updated from Git instead, as Update in Source control does.
+#
+# Before the first run (pyfabricops cicd-check tells what is missing):
+# - One GitHub environment (Settings > Environments) per environment of
+#   environments.yml deployed by a branch, of the same name, such as "dev"
+#   and "prod", each with the secrets FAB_TENANT_ID, FAB_CLIENT_ID and
+#   FAB_CLIENT_SECRET of its service principal: a Contributor of its
+#   workspaces, and the owner of its apps (the first deployment of an app
+#   makes it the owner). Required reviewers on a production environment
+#   make its deployment wait for an approval, and deployment branches on
+#   each may repeat its branch. Each client of a consultancy is one
+#   environment, with the service principal of its own tenant.
+# - For a workspace: a shareable cloud connection to the server and
+#   database of each environment, of which the service principal is a
+#   user: each semantic model is bound to it.
+#
+# A manual run (Run workflow) deploys what it is asked to, compared with
+# nothing: all, the workspace or the apps of each environment of the
+# branch. force allows schema changes of an app that lose data; review the
+# failed run first.
+
+name: Deploy
+
+on:
+  push:
+    paths:
+      - fabric-workspace/**
+      - apps/**
+      - environments.yml
+      - requirements.txt
+      - .python-version
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+    inputs:
+      components:
+        description: What to deploy to each environment of the branch.
+        type: choice
+        options: [all, workspace, apps]
+        default: all
+      force:
+        description: Allow schema changes of an app that lose data (rayfin up --force).
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To find the last run of this workflow that succeeded.
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install pyfabricops
+        run: pip install --quiet -r requirements.txt
+
+      - name: What to deploy
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && '--manual' || '' }}
+          COMPONENTS: ${{ inputs.components || 'all' }}
+        run: >
+          pyfabricops resolve --branch "$GITHUB_REF_NAME"
+          --components "$COMPONENTS" $MANUAL
+
+  deploy:
+    needs: resolve
+    if: needs.resolve.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      # One environment failing leaves the others, such as other clients.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    environment: ${{ matrix.environment }}
+    # One deployment at a time per environment: a second run waits.
+    concurrency:
+      group: deploy-${{ matrix.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      ENVIRONMENT: ${{ matrix.environment }}
+      FAB_TENANT_ID: ${{ secrets.FAB_TENANT_ID }}
+      FAB_CLIENT_ID: ${{ secrets.FAB_CLIENT_ID }}
+      FAB_CLIENT_SECRET: ${{ secrets.FAB_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install pyfabricops
+        run: pip install --quiet -r requirements.txt
+
+      - name: Deploy the workspace
+        if: matrix.workspace
+        run: pyfabricops deploy --environment "$ENVIRONMENT"
+
+      - uses: actions/setup-node@v5
+        if: matrix.apps != ''
+        with:
+          node-version: 24
+
+      # The node_modules of every app, by their lockfiles: npm ci runs only
+      # when one of them changed, and then for every app, so that the cache
+      # it saves serves any of them.
+      - name: Restore the apps' node_modules
+        if: matrix.apps != ''
+        id: modules
+        uses: actions/cache@v4
+        with:
+          path: apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('apps/*/package-lock.json') }}
+
+      - name: Install the apps
+        if: matrix.apps != ''
+        env:
+          APPS: ${{ matrix.apps }}
+          HIT: ${{ steps.modules.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = "true" ]; then
+            apps="${APPS//,/ }"
+          else
+            apps=""
+            for lock in apps/*/package-lock.json; do
+              [ -f "$lock" ] && apps="$apps $(basename "$(dirname "$lock")")"
+            done
+          fi
+          for app in $apps; do
+            if [ "$HIT" != "true" ] || [ ! -d "apps/$app/node_modules" ]; then
+              npm ci --prefix "apps/$app" --no-audit --no-fund
+            fi
+          done
+
+      - name: Deploy the apps
+        if: matrix.apps != ''
+        env:
+          APPS: ${{ matrix.apps }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          # rayfin gets a token in RAYFIN_TOKEN and stores none; this only
+          # keeps it from failing on a runner with no OS keychain.
+          RAYFIN_ENCRYPTION_FALLBACK_ENABLED: "true"
+        run: >
+          pyfabricops deploy-app
+          --environment "$ENVIRONMENT" --apps "$APPS" $FORCE
+
+      # The tests of tests/post_deploy/ against the environment just
+      # deployed, once that folder holds one (see tests/README.md).
+      - name: Tests after the deploy
+        run: |
+          if [ -z "$(find tests/post_deploy -name 'test_*.py' 2>/dev/null)" ]; then
+            echo "No test in tests/post_deploy/."
+            exit 0
+          fi
+          pip install --quiet "pytest>=8"
+          pytest -q tests/post_deploy

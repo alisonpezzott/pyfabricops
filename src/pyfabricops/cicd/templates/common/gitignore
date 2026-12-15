@@ -1,0 +1,24 @@
+# What Power BI Desktop keeps for itself: the local settings and the data
+# cache of a project, which pyfabricops deploy never sends.
+**/.pbi/localSettings.json
+**/.pbi/cache.abf
+# Credentials of the service principals, for local runs: .env, or one
+# .env.<environment> per environment (pyfabricops cicd-check).
+.env
+.env.*
+!.env.example
+# What Python and its tools make locally.
+.venv/
+__pycache__/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+# What each app installs, and what pyfabricops deploy-app and rayfin write
+# per environment: the bound semantic models, the local settings and
+# secrets of Rayfin, and the record of a local deployment.
+node_modules/
+apps/*/fabric.yaml
+apps/*/src/fabric.generated.ts
+apps/*/rayfin/.env
+apps/*/rayfin/.temp/
+apps/*/rayfin/.deployments.json

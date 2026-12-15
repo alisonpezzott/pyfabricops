@@ -1,0 +1,140 @@
+"""
+What the deployment of a workspace and of its Fabric Apps share: the
+credentials of the run, the check of the tenant of an environment, and
+logs fit to be public.
+
+The service principal of a run is FAB_TENANT_ID, FAB_CLIENT_ID and
+FAB_CLIENT_SECRET, from the environment of the process (a pipeline) or
+from .env at the root of the repository (a local run).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+
+import requests
+from dotenv import load_dotenv
+
+from .config import Environment, root
+
+CREDENTIALS = ("FAB_TENANT_ID", "FAB_CLIENT_ID", "FAB_CLIENT_SECRET")
+GUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
+# The audience of the Fabric REST API, which the Rayfin CLI asks for too.
+FABRIC_SCOPE = "https://api.fabric.microsoft.com/.default"
+TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+# Values hide() replaces, besides the secret of the service principal.
+_SECRETS: set[str] = set()
+
+
+def load_credentials() -> None:
+    """Load .env, when there is one, and check the service principal."""
+    load_dotenv(root() / ".env")
+    missing = [name for name in CREDENTIALS if not os.environ.get(name)]
+    if missing:
+        raise SystemExit(
+            f"Missing {', '.join(missing)}: set them in .env (see "
+            ".env.example) or in the environment of the pipeline."
+        )
+    _SECRETS.add(os.environ["FAB_CLIENT_SECRET"])
+
+
+def check_tenant(environment: Environment) -> None:
+    """
+    Exit when the credentials of the run are of another tenant than the
+    one environments.yml gives the environment.
+
+    It runs before any call to Fabric, so that the secrets of one client
+    never reach the workspace of another one, whose name may be the same.
+    """
+    if environment.tenant is None:
+        return
+    tenant = os.environ.get("FAB_TENANT_ID", "").strip().lower()
+    if tenant != environment.tenant:
+        raise SystemExit(
+            f"{environment.where}: the credentials of this run are of "
+            "another tenant than the one of the environment. Check the "
+            f"secrets of the {environment.name} environment of the pipeline."
+        )
+
+
+def check_same_tenant(source: Environment, target: Environment) -> None:
+    """
+    Exit when the environment connected to Git, whose items are read, and
+    the one to deploy to are in different tenants.
+
+    The service principal of the target reads the workspace of the source
+    to translate its IDs, which it cannot do in another tenant. Keep the
+    repository without an environment connected to Git (Power BI Desktop
+    writes it) to deploy across tenants.
+    """
+    if source.tenant and target.tenant and source.tenant != target.tenant:
+        raise SystemExit(
+            f"{target.where}: in another tenant than {source.name}, which "
+            "is connected to Git and whose IDs a run translates with the "
+            f"credentials of {target.name}. Across tenants, deploy from a "
+            "repository with no environment connected to Git."
+        )
+
+
+@dataclass(frozen=True)
+class Token:
+    """An access token of the service principal, and how long it lasts."""
+
+    value: str
+    expires_in: int
+
+
+def fabric_token() -> Token:
+    """
+    A new access token of the service principal for the Fabric API.
+
+    Asked for at each call, never from a cache, so that a long run hands
+    the Rayfin CLI a token that lasts as long as one can.
+    """
+    tenant = os.environ["FAB_TENANT_ID"]
+    response = requests.post(
+        TOKEN_URL.format(tenant=tenant),
+        data={
+            "grant_type": "client_credentials",
+            "client_id": os.environ["FAB_CLIENT_ID"],
+            "client_secret": os.environ["FAB_CLIENT_SECRET"],
+            "scope": FABRIC_SCOPE,
+        },
+        timeout=60,
+    )
+    if response.status_code != 200:
+        error = response.json().get("error_description", response.text)
+        raise SystemExit(
+            f"Could not get a token for the service principal: {hide(error)}"
+        )
+    content = response.json()
+    token = Token(str(content["access_token"]), int(content["expires_in"]))
+    _SECRETS.add(token.value)
+    mask(token.value)
+    return token
+
+
+def keep_secret(secret: str) -> None:
+    """Have hide() replace a secret, such as one read from .env.<env>."""
+    if secret:
+        _SECRETS.add(secret)
+
+
+def mask(secret: str) -> None:
+    """Ask the pipeline to hide a value in every line of its log."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::add-mask::{secret}", flush=True)
+    elif os.environ.get("TF_BUILD") == "True":
+        print(f"##vso[task.setsecret]{secret}", flush=True)
+
+
+def hide(text: str) -> str:
+    """The text without IDs or secrets, fit for a public log."""
+    for secret in _SECRETS:
+        text = text.replace(secret, "***")
+    return GUID.sub("<id>", text)

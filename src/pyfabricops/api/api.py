@@ -2,7 +2,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, overload
 from urllib.parse import urlencode
 
 import requests
@@ -579,6 +579,48 @@ def _lro_handler(api_result: ApiResult) -> ApiResult:
 
         time.sleep(min(interval, remaining))
         interval = min(interval * 2, _lro_options.max_poll_interval)
+
+
+# With return_result=True the result is always an ApiResult, so a caller
+# reads .success, .data and .error without narrowing the union first.
+@overload
+def api_request(
+    endpoint: str,
+    *,
+    content_type: str = ...,
+    payload: dict | None = ...,
+    data: dict | None = ...,
+    params: dict | None = ...,
+    audience: Literal["fabric", "powerbi", "graph"] = ...,
+    credential_type: Literal["spn", "user"] | None = ...,
+    method: Literal["get", "post", "patch", "delete"] = ...,
+    support_pagination: bool | None = ...,
+    support_lro: bool | None = ...,
+    return_raw: bool = ...,
+    return_result: Literal[True],
+    retry: bool | None = ...,
+    **kwargs: Any,
+) -> ApiResult: ...
+
+
+@overload
+def api_request(
+    endpoint: str,
+    *,
+    content_type: str = ...,
+    payload: dict | None = ...,
+    data: dict | None = ...,
+    params: dict | None = ...,
+    audience: Literal["fabric", "powerbi", "graph"] = ...,
+    credential_type: Literal["spn", "user"] | None = ...,
+    method: Literal["get", "post", "patch", "delete"] = ...,
+    support_pagination: bool | None = ...,
+    support_lro: bool | None = ...,
+    return_raw: bool = ...,
+    return_result: bool = ...,
+    retry: bool | None = ...,
+    **kwargs: Any,
+) -> list[dict[str, Any]] | dict[str, Any] | ApiResult | None: ...
 
 
 def api_request(
