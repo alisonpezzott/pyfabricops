@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bind_semantic_model_connection` no longer logs success when the API
   refuses the binding, nor sends a request for a workspace, model or
   connection that is not found; it logs the error of the API.
+- `pyfabricops deploy` printed the ID of the workspace in the lines of
+  pyfabricops, such as "1 item(s) deployed to workspace '<ID>'", and other
+  IDs in the errors of Fabric. Its log now names the workspace by its
+  environment, such as `prod`, and writes `<id>` for any other ID.
 
 ---
 

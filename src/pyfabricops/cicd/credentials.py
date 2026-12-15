@@ -10,6 +10,7 @@ from .env at the root of the repository (a local run).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -24,11 +25,19 @@ GUID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     re.IGNORECASE,
 )
+# What hide() replaces: a GUID, also as a regular expression writes it,
+# "d257b49e\-211f\-...", as pyfabricops logs its find and replace.
+_LOGGED_ID = re.compile(
+    r"[0-9a-f]{8}\\?-[0-9a-f]{4}\\?-[0-9a-f]{4}\\?-[0-9a-f]{4}\\?-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 # The audience of the Fabric REST API, which the Rayfin CLI asks for too.
 FABRIC_SCOPE = "https://api.fabric.microsoft.com/.default"
 TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 # Values hide() replaces, besides the secret of the service principal.
 _SECRETS: set[str] = set()
+# The names hide() writes in place of the IDs they stand for, in lower case.
+_NAMES: dict[str, str] = {}
 
 
 def load_credentials(environment: str | None = None) -> None:
@@ -142,8 +151,44 @@ def mask(secret: str) -> None:
         print(f"##vso[task.setsecret]{secret}", flush=True)
 
 
+def keep_name(identifier: str, name: str) -> None:
+    """Have hide() write a name, such as prod, in place of an ID."""
+    if identifier:
+        _NAMES[identifier.lower()] = name
+
+
 def hide(text: str) -> str:
-    """The text without IDs or secrets, fit for a public log."""
+    """
+    The text without IDs or secrets, fit for a public log.
+
+    An ID given to keep_name() becomes its name; any other, ``<id>``.
+    """
     for secret in _SECRETS:
         text = text.replace(secret, "***")
-    return GUID.sub("<id>", text)
+    return _LOGGED_ID.sub(
+        lambda found: _NAMES.get(
+            found.group(0).replace("\\", "").lower(), "<id>"
+        ),
+        text,
+    )
+
+
+class PublicLog(logging.Filter):
+    """Passes each line of the log of pyfabricops through hide()."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Rewrite the message of the record; keep every record."""
+        record.msg = hide(record.getMessage())
+        record.args = ()
+        return True
+
+
+def public_log() -> None:
+    """
+    Have the handlers of the log of pyfabricops write it fit to be public.
+
+    The library logs the workspace it is given, which a run gives by ID.
+    Call it after pyfabricops.setup_logging(), which replaces the handlers.
+    """
+    for handler in logging.getLogger("pyfabricops").handlers:
+        handler.addFilter(PublicLog())

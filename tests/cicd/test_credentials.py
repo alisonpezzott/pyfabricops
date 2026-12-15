@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 import pytest
 
+import pyfabricops as pf
 from pyfabricops.cicd import config
 from pyfabricops.cicd import credentials as common
 from pyfabricops.cicd.config import Environment, parse
+from pyfabricops.utils.logging import SUCCESS_LEVEL
 
 TENANT_A = "11111111-1111-1111-1111-111111111111"
 TENANT_B = "22222222-2222-2222-2222-222222222222"
@@ -61,6 +64,43 @@ def test_hide_removes_secrets_and_ids() -> None:
     common._SECRETS.add("s3cret")
     text = common.hide(f"s3cret for {TENANT_A}")
     assert text == "*** for <id>"
+
+
+def test_hide_writes_the_name_of_a_kept_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(common, "_NAMES", {})
+    common.keep_name(TENANT_A.upper(), "prod")
+    text = common.hide(f"Workspace '{TENANT_A}', not '{TENANT_B}'.")
+    assert text == "Workspace 'prod', not '<id>'."
+
+
+def test_the_log_of_a_run_writes_names_not_ids(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pyfabricops logs the workspace by the ID a run gives it."""
+    monkeypatch.setattr(common, "_NAMES", {})
+    monkeypatch.setattr(common, "_SECRETS", {"s3cret"})
+    pf.setup_logging(include_module=False, include_symbols=False)
+    try:
+        common.public_log()
+        common.keep_name(TENANT_A, "prod")
+        logger = logging.getLogger("pyfabricops.helpers.deployment")
+        logger.log(
+            SUCCESS_LEVEL, "1 item(s) deployed to workspace '%s'.", TENANT_A
+        )
+        logger.warning(f"Request {TENANT_B} failed with s3cret.")
+        escaped = TENANT_B.replace("-", "\\-")
+        logger.info(f"Find & replace with regex '(?i){escaped}'")
+    finally:
+        pf.reset_logging()
+    out = capsys.readouterr().out
+    assert "deployed to workspace 'prod'." in out
+    assert "Request <id> failed with ***." in out
+    assert "with regex '(?i)<id>'" in out
+    assert TENANT_A not in out
+    assert TENANT_B not in out
+    assert TENANT_B[:8] not in out
 
 
 def test_the_env_file_of_the_environment_comes_first(

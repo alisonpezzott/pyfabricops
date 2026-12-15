@@ -14,7 +14,9 @@ pyfabricops <command> --help
 Commands that call Fabric read the service principal from `FAB_TENANT_ID`,
 `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET`: from the environment of the
 process in a pipeline, or locally from `.env.<environment>` at the root of
-the repository, such as `.env.prod`, then from `.env`. They print no secret and no ID of the tenant.
+the repository, such as `.env.prod`, then from `.env`. They print no secret
+and no ID: the log of `deploy` names a workspace by its environment, such as
+`prod`.
 
 | Command | What it does |
 | :--- | :--- |

@@ -189,7 +189,14 @@ from .config import (
     read_environment,
     source_folder,
 )
-from .credentials import check_same_tenant, check_tenant, load_credentials
+from .credentials import (
+    check_same_tenant,
+    check_tenant,
+    hide,
+    keep_name,
+    load_credentials,
+    public_log,
+)
 
 ItemKey = tuple[str, str]
 # The parameters of each semantic model, by model and parameter name.
@@ -422,7 +429,7 @@ def deploy_fabric_apps(
         if result.success:
             print(f"{label(app.key)}: {done}.")
         else:
-            print(f"{label(app.key)}: {result.error}")
+            print(hide(f"{label(app.key)}: {result.error}"))
             ok = False
     return ok
 
@@ -474,14 +481,20 @@ def unsupported(
     return problems
 
 
-def require_workspace(name: str) -> str:
-    """The ID of a workspace; exits when the principal cannot see it."""
+def require_workspace(name: str, environment: str) -> str:
+    """
+    The ID of a workspace; exits when the principal cannot see it.
+
+    The log of the run writes the environment, such as prod, in place of
+    the ID: the name of the workspace is the data of a client.
+    """
     workspace_id = pf.resolve_workspace(name)
     if workspace_id is None:
         raise SystemExit(
             f"Workspace {name} not found, or the service principal has no "
             "access to it."
         )
+    keep_name(str(workspace_id), environment)
     return str(workspace_id)
 
 
@@ -503,7 +516,7 @@ def without_capacity(
         return []
     workspace = pf.get_workspace(workspace_id, df=False)
     if not isinstance(workspace, dict):
-        raise SystemExit(f"Could not read workspace {workspace_id}.")
+        raise SystemExit(hide(f"Could not read workspace {workspace_id}."))
     if workspace.get("capacityId"):
         return []
     return [
@@ -518,7 +531,7 @@ def list_workspace(workspace_id: str) -> dict[ItemKey, dict[str, Any]]:
     items = pf.list_items(workspace_id, df=False)
     if items is None:
         raise SystemExit(
-            f"Could not list the items of workspace {workspace_id}."
+            hide(f"Could not list the items of workspace {workspace_id}.")
         )
     return {(item["type"], item["displayName"]): item for item in items}
 
@@ -788,7 +801,7 @@ def delete_orphans(workspace_id: str, orphaned: Sequence[ItemKey]) -> bool:
         if result.success:
             print(f"{label(key)}: deleted.")
         else:
-            print(f"{label(key)}: could not delete it: {result.error}")
+            print(hide(f"{label(key)}: could not delete it: {result.error}"))
             ok = False
     return ok
 
@@ -857,7 +870,7 @@ def publish_data_agents(workspace_id: str, results: Sequence[Any]) -> bool:
                 "Deployed by pyfabricops",
             )
         except (pf.RequestError, pf.ResourceNotFoundError) as error:
-            print(f"{result.display_name}.DataAgent: {error}")
+            print(hide(f"{result.display_name}.DataAgent: {error}"))
             ok = False
     return ok
 
@@ -1215,7 +1228,9 @@ def update_from_git(
         return_result=True,
     )
     if not updated.success:
-        print(f"{environment}: the update from Git failed: {updated.error}")
+        print(
+            hide(f"{environment}: the update from Git failed: {updated.error}")
+        )
         if "Build permission" in str(updated.error):
             print(
                 "Fabric does not update a Fabric App whose connectors read "
@@ -1263,7 +1278,7 @@ def refresh(workspace_id: str, model_id: str, name: str) -> bool:
             workspace_id, model_id, timeout=REFRESH_TIMEOUT
         )
     except (pf.RequestError, TimeoutError) as error:
-        print(f"{name}: {error}")
+        print(hide(f"{name}: {error}"))
         return False
     status = ended.get("status")
     print(f"{name}: refresh {status}.")
@@ -1291,11 +1306,13 @@ def prepare_model(
     endpoint = f"/groups/{workspace_id}/datasets/{model_id}"
     taken = power_bi(f"{endpoint}/Default.TakeOver", method="post")
     if not taken.success:
-        print(f"{name}: could not take it over: {taken.error}")
+        print(hide(f"{name}: could not take it over: {taken.error}"))
         return False
     sources = power_bi(f"{endpoint}/datasources")
     if not sources.success:
-        print(f"{name}: could not read its data sources: {sources.error}")
+        print(
+            hide(f"{name}: could not read its data sources: {sources.error}")
+        )
         return False
     for source in (sources.data or {}).get("value", []):
         details = source.get("connectionDetails") or {}
@@ -1327,7 +1344,7 @@ def prepare_model(
             return_result=True,
         )
         if not bound.success:
-            print(f"{name}: could not bind {path}: {bound.error}")
+            print(hide(f"{name}: could not bind {path}: {bound.error}"))
             return False
         print(f"{name}: {path} bound to {connection['displayName']}.")
     return not refreshed or refresh(workspace_id, model_id, name)
@@ -1415,7 +1432,7 @@ def value_set_in_place(
                     workspace_id, str(existing["id"])
                 )
         except pf.RequestError as error:
-            print(f"{label(library.key)}: {error}")
+            print(hide(f"{label(library.key)}: {error}"))
             ok = False
             continue
         print(f"{label(library.key)}: the active value set is {active}.")
@@ -1504,6 +1521,8 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     pf.setup_logging(
         level=args.log_level, include_module=False, include_symbols=False
     )
+    # pyfabricops logs the workspace by the ID the run gives it.
+    public_log()
     if args.branch:
         matched = for_branch(args.branch)
         if len(matched) != 1:
@@ -1527,7 +1546,9 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         check_same_tenant(connected, environment)
     pf.set_auth_provider("env")
     if environment.git_connected:
-        workspace = require_workspace(args.workspace or environment.workspace)
+        workspace = require_workspace(
+            args.workspace or environment.workspace, environment.name
+        )
         return update_from_git(
             workspace,
             environment.name,
@@ -1535,10 +1556,12 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             strict=not args.plan,
         )
     print(f"Reading the workspace of {environment.name}...")
-    target = require_workspace(args.workspace or environment.workspace)
+    target = require_workspace(
+        args.workspace or environment.workspace, environment.name
+    )
     source: str | None = None
     if connected is not None:
-        source = require_workspace(connected.workspace)
+        source = require_workspace(connected.workspace, connected.name)
         if source == target:
             raise SystemExit(
                 f"The workspace to deploy to is that of {connected.name}, "
