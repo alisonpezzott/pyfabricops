@@ -1,7 +1,6 @@
 from ._version import __version__
 from .api.api import ApiResult, api_request, set_lro_options
 from .api.auth import clear_token_cache, set_auth_provider
-from .cd.support_files import create_support_files
 from .core.capacities import get_capacity_id, list_capacities, resolve_capacity
 from .core.connections import (
     add_connection_role_assignment,
@@ -545,7 +544,6 @@ __all__ = [
     "create_shortcut",
     "create_sql_cloud_connection",
     "create_sql_on_premises_connection",
-    "create_support_files",
     "create_variable_library",
     "create_warehouse",
     "create_workspace",

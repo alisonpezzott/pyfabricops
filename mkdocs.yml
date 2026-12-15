@@ -22,8 +22,6 @@ nav:
       - Auth: functions/api/auth.md
       - Authentication Guide: authentication_guide.md
       - Scopes: functions/api/scopes.md
-    - CD (Continuous Deployment):
-      - Support files (deprecated): functions/cd/support_files.md
     - Core:
       - Capacities: functions/core/capacities.md
       - Connections: functions/core/connections.md
