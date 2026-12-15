@@ -5,8 +5,8 @@ writes them (`Sales.SemanticModel/`, `Sales.Report/`, `Bronze.Lakehouse/`)
 or as Power BI Desktop saves a Power BI Project.
 
 - With an environment connected to Git (`gitConnected: true` in
-  `environments.yml`), connect its workspace to its branch on this folder
-  (Workspace settings > Git integration), and commit from Source control.
+  `environments.yml`), `pyfabricops git-connect` connects its workspace
+  to its branch on this folder, once; then commit from Source control.
   `pyfabricops deploy` translates the IDs of that workspace into those of
   each other environment.
 - Without one, save Power BI Projects here: variable libraries, semantic

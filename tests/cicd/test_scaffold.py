@@ -11,12 +11,14 @@ import yaml
 from pyfabricops import __version__
 from pyfabricops.cicd import config
 from pyfabricops.cicd.check import check_repository
+from pyfabricops.cicd.config import parse
 from pyfabricops.cicd.scaffold import (
     MARKED,
     Answers,
     Prompter,
     ask_answers,
     main,
+    next_steps,
     render,
     requirements,
 )
@@ -251,3 +253,27 @@ def test_the_questions_give_the_answers() -> None:
         },
     )
     config.parse(render(answers.config))
+
+
+@pytest.mark.parametrize("platform", ["github", "azure"])
+def test_the_next_steps_push_before_git_connect(platform: str) -> None:
+    environments = parse(
+        "environments:\n"
+        "  dev: { workspace: D, branch: develop, gitConnected: true }\n"
+        "  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(Answers(platform, False), environments)
+    push = next(i for i, s in enumerate(steps) if s.startswith("Push"))
+    connect = next(i for i, s in enumerate(steps) if "git-connect" in s)
+    assert push < connect
+    assert "main and develop" in steps[push]
+    assert ("fine-grained token" in steps[connect]) == (platform == "github")
+
+
+def test_without_git_the_next_steps_only_push() -> None:
+    environments = parse(
+        "environments:\n  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(Answers("github", False), environments)
+    assert "Push the repository." in steps
+    assert not any("git-connect" in s for s in steps)

@@ -48,7 +48,7 @@ deploys no item through the item API:
 
 `--plan` tells what an update would bring; `--reconcile` fails when the
 workspace is not on the commit of its branch, or has changes not committed.
-The service principal needs [Git credentials](setup.md#git-credentials-of-the-service-principal)
+The service principal needs [Git credentials](setup.md#connect-dev-to-git)
 of its own on the workspace.
 
 ## The steps of a run
