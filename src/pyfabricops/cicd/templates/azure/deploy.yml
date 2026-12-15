@@ -1,0 +1,221 @@
+# Deploys the workspace and the Fabric Apps of every environment of a
+# branch, as environments.yml says (pyfabricops environments).
+#
+# A first stage, with no secret, asks pyfabricops resolve what changed since
+# the last build of this pipeline that succeeded on this branch, and in
+# which environments: the workspace (fabric-workspace/), the apps
+# (apps/<name>/) or both. Then the stage of each of those environments
+# deploys the workspace first and the apps after, as an app reads the
+# semantic models of the workspace; the stages of the others are skipped.
+# A change to an app installs Node.js and compares no workspace; a change
+# to the workspace installs no Node.js. The environment connected to Git,
+# dev by default, is updated from Git instead, as Update in Source control
+# does.
+#
+# Azure DevOps needs the environment of a deployment job when the pipeline
+# is compiled, before any file is read, so the environments parameter below
+# lists the environments of environments.yml that a branch deploys to, by
+# the same names; the CI pipeline checks that they match. To add one, such
+# as another client, add it to both.
+#
+# Before the first run (pyfabricops cicd-check tells what is missing):
+# - One variable group per environment (Pipelines > Library), named
+#   fabric-<environment>, such as fabric-prod, with FAB-TENANT-ID,
+#   FAB-CLIENT-ID and FAB-CLIENT-SECRET, this one as a secret, of its
+#   service principal: a Contributor of its workspaces, and the owner of
+#   its apps (the first deployment of an app makes it the owner). Each
+#   client of a consultancy is one environment, with the service principal
+#   of its own tenant.
+# - One environment (Pipelines > Environments) per name of the parameter,
+#   each with an Exclusive Lock check, so that one deployment runs at a
+#   time; a production one with an approval too.
+# - This pipeline allowed to use the variable groups and the environments
+#   (Pipeline permissions of each), or a Permit on its first run.
+# - For a workspace: a shareable cloud connection to the server and
+#   database of each environment, of which the service principal is a
+#   user: each semantic model is bound to it.
+# - The pipeline itself: Pipelines > New pipeline > Existing Azure Pipelines
+#   YAML file, this one.
+#
+# A manual run deploys what it is asked to, compared with nothing: all,
+# the workspace or the apps of each environment of the branch. force
+# allows schema changes of an app that lose data; review the failed run
+# first.
+
+parameters:
+  - name: environments
+    displayName: The environments of environments.yml a branch deploys to
+    type: object
+    default:
+      - dev
+      - prod
+  - name: components
+    displayName: What a manual run deploys
+    type: string
+    default: all
+    values:
+      - all
+      - workspace
+      - apps
+  - name: force
+    displayName: Allow schema changes of an app that lose data
+    type: boolean
+    default: false
+
+# Any branch: environments.yml says which ones deploy.
+trigger:
+  branches:
+    include:
+      - "*"
+  paths:
+    include:
+      - fabric-workspace
+      - apps
+      - environments.yml
+      - requirements.txt
+      - .python-version
+      - azure-pipelines/deploy.yml
+
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip
+  npm_config_cache: $(Pipeline.Workspace)/.npm
+
+stages:
+  - stage: Resolve
+    displayName: What to deploy
+    jobs:
+      - job: Plan
+        steps:
+          # The credentials let resolve fetch the commit it compares with.
+          - checkout: self
+            persistCredentials: true
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.13"
+
+          - task: Cache@2
+            displayName: Restore the pip cache
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements.txt'
+              path: $(PIP_CACHE_DIR)
+
+          - script: pip install --quiet -r requirements.txt
+            displayName: Install pyfabricops
+
+          - script: |
+              manual=""
+              if [ "$(Build.Reason)" = "Manual" ]; then manual="--manual"; fi
+              pyfabricops resolve \
+                --branch "$(Build.SourceBranch)" \
+                --components "${{ parameters.components }}" $manual
+            name: Plan
+            displayName: What to deploy
+            env:
+              # To find the last build of this pipeline that succeeded.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - ${{ each environment in parameters.environments }}:
+      - stage: Deploy_${{ replace(environment, '-', '_') }}
+        displayName: Deploy to ${{ environment }}
+        dependsOn: Resolve
+        condition: >
+          and(succeeded(), or(
+          eq(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment, '-', '_') }}_workspace'], 'true'),
+          ne(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment, '-', '_') }}_apps'], '')))
+        variables:
+          - group: fabric-${{ environment }}
+          - name: WORKSPACE
+            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment, '-', '_') }}_workspace'] ]
+          - name: APPS
+            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment, '-', '_') }}_apps'] ]
+        jobs:
+          - deployment: Deploy
+            displayName: Deploy to ${{ environment }}
+            environment: ${{ environment }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    # A deployment job checks out nothing unless asked.
+                    - checkout: self
+
+                    - task: UsePythonVersion@0
+                      inputs:
+                        versionSpec: "3.13"
+
+                    - task: Cache@2
+                      displayName: Restore the pip cache
+                      inputs:
+                        key: 'pip | "$(Agent.OS)" | requirements.txt'
+                        path: $(PIP_CACHE_DIR)
+
+                    - script: pip install --quiet -r requirements.txt
+                      displayName: Install pyfabricops
+
+                    - script: >
+                        pyfabricops deploy
+                        --environment ${{ environment }}
+                      displayName: Deploy the workspace
+                      condition: and(succeeded(), eq(variables.WORKSPACE, 'true'))
+                      env:
+                        # Secret variables reach a script only when mapped.
+                        FAB_TENANT_ID: $(FAB-TENANT-ID)
+                        FAB_CLIENT_ID: $(FAB-CLIENT-ID)
+                        FAB_CLIENT_SECRET: $(FAB-CLIENT-SECRET)
+
+                    - task: UseNode@1
+                      condition: and(succeeded(), ne(variables.APPS, ''))
+                      inputs:
+                        version: "24.x"
+
+                    - task: Cache@2
+                      displayName: Restore the npm cache
+                      condition: and(succeeded(), ne(variables.APPS, ''))
+                      inputs:
+                        key: 'npm | "$(Agent.OS)" | apps/*/package-lock.json'
+                        path: $(npm_config_cache)
+
+                    - script: |
+                        for app in ${APPS//,/ }; do
+                          npm ci --prefix "apps/$app" --prefer-offline --no-audit --no-fund
+                        done
+                      displayName: Install the apps
+                      condition: and(succeeded(), ne(variables.APPS, ''))
+
+                    - script: >
+                        pyfabricops deploy-app
+                        --environment ${{ environment }} --apps "$(APPS)"
+                        ${{ iif(parameters.force, '--force', '') }}
+                      displayName: Deploy the apps
+                      condition: and(succeeded(), ne(variables.APPS, ''))
+                      env:
+                        # rayfin gets a token in RAYFIN_TOKEN and stores
+                        # none; this only keeps it from failing on an agent
+                        # with no OS keychain.
+                        RAYFIN_ENCRYPTION_FALLBACK_ENABLED: "true"
+                        FAB_TENANT_ID: $(FAB-TENANT-ID)
+                        FAB_CLIENT_ID: $(FAB-CLIENT-ID)
+                        FAB_CLIENT_SECRET: $(FAB-CLIENT-SECRET)
+
+                    # The tests of tests/post_deploy/ against the
+                    # environment just deployed, once that folder holds one
+                    # (see tests/README.md).
+                    - script: |
+                        if [ -z "$(find tests/post_deploy -name 'test_*.py' 2>/dev/null)" ]; then
+                          echo "No test in tests/post_deploy/."
+                          exit 0
+                        fi
+                        pip install --quiet "pytest>=8"
+                        pytest -q tests/post_deploy
+                      displayName: Tests after the deploy
+                      env:
+                        ENVIRONMENT: ${{ environment }}
+                        FAB_TENANT_ID: $(FAB-TENANT-ID)
+                        FAB_CLIENT_ID: $(FAB-CLIENT-ID)
+                        FAB_CLIENT_SECRET: $(FAB-CLIENT-SECRET)

@@ -1,0 +1,97 @@
+# CI: checks every pull request. Needs no secret and touches no workspace:
+# the semantic models of the apps are bound to placeholder IDs (see
+# pyfabricops deploy-app --help).
+#
+# environments.yml is always checked; the tests of tests/ once it holds one
+# (tests/test_*.py); the steps of the apps once apps/ holds one
+# (apps/<name>/package.json), for each app. The pyfabricops command is
+# checked where it comes from, the pyfabricops package.
+#
+# Azure Repos ignores the pr trigger below: there, add this pipeline as a
+# Build Validation policy of each branch that deploys (Project settings >
+# Repositories > the repository > Policies > Branch policies). On GitHub
+# repositories built by Azure Pipelines, the pr trigger applies.
+#
+# Create it in Pipelines > New pipeline > Existing Azure Pipelines YAML
+# file, this one.
+
+trigger: none
+
+pr:
+  branches:
+    include:
+      - "*"
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip
+  npm_config_cache: $(Pipeline.Workspace)/.npm
+
+steps:
+  - checkout: self
+
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: "3.13"
+
+  - task: Cache@2
+    displayName: Restore the pip cache
+    inputs:
+      key: 'pip | "$(Agent.OS)" | requirements.txt'
+      path: $(PIP_CACHE_DIR)
+
+  - script: pip install --quiet -r requirements.txt "pytest>=8"
+    displayName: Install pyfabricops
+
+  - script: pyfabricops environments --check
+    displayName: environments.yml
+
+  # Exit code 5: pytest found no test, as when tests/ holds none.
+  - script: |
+      if [ -d tests ]; then
+        pytest -q tests || [ $? -eq 5 ]
+      fi
+    displayName: Tests of tests/
+
+  - script: |
+      apps=""
+      for package in apps/*/package.json; do
+        [ -f "$package" ] && apps="$apps $(basename "$(dirname "$package")")"
+      done
+      echo "##vso[task.setvariable variable=APPS]${apps# }"
+      echo "Apps in apps/: ${apps:- none}"
+    displayName: Apps in apps/
+
+  - task: UseNode@1
+    condition: and(succeeded(), ne(variables.APPS, ''))
+    inputs:
+      version: "24.x"
+
+  - task: Cache@2
+    displayName: Restore the npm cache
+    condition: and(succeeded(), ne(variables.APPS, ''))
+    inputs:
+      key: 'npm | "$(Agent.OS)" | apps/*/package-lock.json'
+      path: $(npm_config_cache)
+
+  # src/fabric.generated.ts is gitignored; the tests and the build of an app
+  # import it.
+  - script: |
+      set -e
+      pyfabricops deploy-app --bind-only --placeholder
+      for app in $(APPS); do
+        echo "##[group]$app"
+        cd "apps/$app"
+        npm ci --prefer-offline --no-audit --no-fund
+        # Not blocking: an app template may ship with a known lint error.
+        npm run lint || echo "##vso[task.logissue type=warning]$app: npm run lint failed."
+        npx tsc -b
+        npm test
+        npm run build:fabric
+        cd - > /dev/null
+        echo "##[endgroup]"
+      done
+    displayName: Check the apps (lint, types, tests, build)
+    condition: and(succeeded(), ne(variables.APPS, ''))

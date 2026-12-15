@@ -18,6 +18,14 @@ from .config import set_root
 
 # The module of each subcommand, and what it does.
 COMMANDS: dict[str, tuple[str, str]] = {
+    "cicd-init": (
+        "scaffold",
+        "write environments.yml and the pipelines of a repository",
+    ),
+    "cicd-check": (
+        "check",
+        "check the repository and the access to each environment",
+    ),
     "deploy": (
         "workspace",
         "deploy the items of fabric-workspace/ to an environment",

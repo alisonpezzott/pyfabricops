@@ -19,6 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`scripts/setup_git_credentials.py`), each with the options it had.
   The repository is the nearest folder, from the current one up, that
   holds `environments.yml`, or the one `--root` names.
+- `pyfabricops cicd-init`: writes a repository that deploys with
+  pyfabricops, in an empty folder, from a few questions or `--answers`:
+  `environments.yml`, the pipelines of GitHub Actions or Azure DevOps,
+  `requirements.txt` pinned to the version that runs it, and an empty
+  `tests/`. In a repository with `environments.yml` it asks nothing and
+  rewrites the pipelines and the pyfabricops line of `requirements.txt`,
+  which is how a repository moves to a newer version; it never changes a
+  file it does not own once it exists.
+- `pyfabricops cicd-check`: checks the files of the repository and, with
+  the credentials of `.env.<environment>` or `.env`, the sign-in, tenant
+  and workspace of each environment, and the Git connection and Git
+  credentials of the one connected to Git. `--offline` checks the files
+  only; `--plan` also runs `pyfabricops deploy --plan`. It changes
+  nothing.
 - `pyfabricops.cicd`, the modules behind the command.
 - `api_request` is overloaded for type checkers: with
   `return_result=True` it returns an `ApiResult`.
