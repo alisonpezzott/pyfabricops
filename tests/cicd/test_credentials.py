@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
+from pyfabricops.cicd import config
 from pyfabricops.cicd import credentials as common
 from pyfabricops.cicd.config import Environment, parse
 
@@ -57,3 +61,27 @@ def test_hide_removes_secrets_and_ids() -> None:
     common._SECRETS.add("s3cret")
     text = common.hide(f"s3cret for {TENANT_A}")
     assert text == "*** for <id>"
+
+
+def test_the_env_file_of_the_environment_comes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in common.CREDENTIALS:
+        # Set, then removed: monkeypatch takes away what load_dotenv sets.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    (tmp_path / ".env").write_text(
+        "FAB_TENANT_ID=from-env\nFAB_CLIENT_ID=c\nFAB_CLIENT_SECRET=s\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".env.prod").write_text(
+        "FAB_TENANT_ID=from-prod\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(common, "_SECRETS", set())
+    config.set_root(tmp_path)
+    try:
+        common.load_credentials("prod")
+    finally:
+        config.set_root(None)
+    assert os.environ["FAB_TENANT_ID"] == "from-prod"
+    assert os.environ["FAB_CLIENT_ID"] == "c"

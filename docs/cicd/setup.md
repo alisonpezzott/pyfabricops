@@ -62,37 +62,53 @@ tells which ones are missing.
       deploys (Project settings > Repositories > Policies): Azure Repos
       ignores the `pr` trigger of the YAML.
 
-## Git credentials of the service principal
+## Connect dev to Git
 
-Only with an environment connected to Git. The service principal calls the
-Git API of Fabric as itself, so it needs Git credentials of its own on the
-dev workspace: Fabric keeps them per identity and per workspace, and the
-connection of the workspace to Git, made by whoever connected it, is not
-the service principal's. Set them up once:
+Only with an environment connected to Git. Push the repository first,
+with `main` and `develop`, then, with the credentials of the service
+principal of dev in `.env.dev`:
 
-1. Connect the dev workspace to the repository, on `develop` and the
-   folder `fabric-workspace` (Workspace settings > Git integration).
-2. Have a source control connection to the repository in **Manage
-   connections and gateways**: for Azure DevOps, of type Azure DevOps
-   source control; for GitHub, of type GitHub with a fine-grained token
-   that can read and write the contents of the repository. Make the
-   service principal a user of it. When the connection takes its
-   credentials from Azure Key Vault, give the service principal access to
-   that Azure Key Vault reference and to the secrets of the key vault
-   (such as Key Vault Secrets User) too.
-3. With the credentials of the service principal of dev in `.env`:
+```bash
+pyfabricops git-connect
+```
 
-    ```bash
-    pyfabricops git-credentials
-    ```
+It does, as the service principal, what would otherwise take the portal
+and a few screens:
 
-    It finds the connection that points at the repository of the workspace
-    (or takes `--connection <name or ID>`), points the credentials of the
-    service principal at it, and reads the Git status back with them.
-    `--check` only tells whether they work.
+1. **The source control connection** through which Fabric reaches the
+   repository, the remote `origin` of the checkout. It takes the one, among
+   those the service principal is a user of, that points at the
+   repository, or creates one:
+    - **Azure DevOps:** with the credentials of the service principal,
+      which must be a user of the organization with access to the
+      repository. When its secret changes, update the connection too.
+    - **GitHub:** with a fine-grained token that can read and write the
+      contents of the repository (GitHub > Settings > Developer settings >
+      Fine-grained tokens), as GitHub has no API to make one. It takes
+      `GITHUB_TOKEN` from the environment or `.env.dev`, or asks for it
+      without echo. Fabric keeps the token in the connection: delete it
+      from `.env.dev` afterwards, and renew it in the connection when it
+      expires.
 
-Until then, a run of `develop` fails with `GitCredentialsNotConfigured`.
-The command names the errors it knows:
+    The service principal owns a connection it creates; `--owner <object
+    ID>` makes a user an owner too, such as to renew its token.
+2. **The Git connection of the dev workspace**, on `develop` and the
+   folder `fabric-workspace`, with that connection as the Git credentials
+   of the service principal. Fabric keeps Git credentials per identity
+   and per workspace, and a run of `develop` reads the Git status with
+   those of the service principal.
+3. **The first sync.** When `develop` holds no item yet, the items of the
+   workspace are committed to it; otherwise the workspace is updated from
+   it. `--no-commit` leaves the commit to you.
+
+Run it again at any time: what is done already is left as it is. A
+workspace connected by hand, from Workspace settings > Git integration,
+only gets the Git credentials of the service principal. A workspace
+connected to another branch or folder stops it: disconnect it, or fix
+`environments.yml`.
+
+Until it runs, a run of `develop` fails reading the Git status. The errors
+it knows:
 
 | Error | Cause |
 | :--- | :--- |
@@ -101,16 +117,8 @@ The command names the errors it knows:
 | `ConnectionNotFound` | The service principal is not a user of the connection. |
 | `InsufficientPrivileges` | The service principal may not change the Git settings of the workspace. |
 
-Run it again when the pipeline uses another service principal, when the
-workspace is connected to Git again, or when the connection is deleted.
-When the token of the connection expires, renew it in the connection: the
-credentials of the service principal stay as they are.
-
-## Commit the items of dev
-
-When the dev workspace held items before, commit them from **Source
-control** in the workspace: Fabric writes one folder per item into
-`fabric-workspace/`.
+`pyfabricops git-credentials` only points the Git credentials of the
+service principal at a connection, for a workspace connected by hand.
 
 ## Check it all
 

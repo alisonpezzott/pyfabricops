@@ -298,8 +298,7 @@ def check_git(
                 where,
                 "git",
                 "fail",
-                "the workspace is not connected: Workspace settings > Git "
-                "integration",
+                "the workspace is not connected: run pyfabricops git-connect",
             )
         ]
     details = content.get("gitProviderDetails") or {}
@@ -338,8 +337,7 @@ def check_git(
                 where,
                 "git credentials",
                 "fail",
-                f"{source or mine.status_code}: run pyfabricops "
-                "git-credentials",
+                f"{source or mine.status_code}: run pyfabricops git-connect",
             )
         )
     return checks

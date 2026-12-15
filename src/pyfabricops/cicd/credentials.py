@@ -31,14 +31,23 @@ TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 _SECRETS: set[str] = set()
 
 
-def load_credentials() -> None:
-    """Load .env, when there is one, and check the service principal."""
+def load_credentials(environment: str | None = None) -> None:
+    """
+    Load the credentials of a local run, and check the service principal.
+
+    Those of the process win, as in a pipeline; then those of
+    .env.<environment>, when there is one, such as .env.prod; then those
+    of .env.
+    """
+    if environment:
+        load_dotenv(root() / f".env.{environment}")
     load_dotenv(root() / ".env")
     missing = [name for name in CREDENTIALS if not os.environ.get(name)]
     if missing:
         raise SystemExit(
-            f"Missing {', '.join(missing)}: set them in .env (see "
-            ".env.example) or in the environment of the pipeline."
+            f"Missing {', '.join(missing)}: set them in .env.<environment> "
+            "or .env (see .env.example), or in the environment of the "
+            "pipeline."
         )
     _SECRETS.add(os.environ["FAB_CLIENT_SECRET"])
 

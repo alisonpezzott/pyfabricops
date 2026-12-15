@@ -84,7 +84,7 @@ changes not committed yet is not updated, as that would discard them: the
 run fails and names them. --plan tells what an update would do, and
 --reconcile fails when the workspace is not on the commit of the branch.
 The service principal needs Git credentials of its own on the workspace:
-pyfabricops git-credentials gives it them, once.
+pyfabricops git-connect gives it them, once.
 
 So what
 tells the environments apart is in Git, reviewed like the items, and the
@@ -1170,9 +1170,10 @@ def update_from_git(
     if not result.success:
         print(
             f"{environment}: could not read its Git status: {result.error}. "
-            "The service principal needs Git credentials of its own on the "
-            "workspace: run pyfabricops git-credentials once, with its "
-            "credentials (see Before the first deploy in the CI/CD docs)."
+            "Connect the workspace to Git, or give the service principal Git "
+            "credentials of its own on it: run pyfabricops git-connect once, "
+            "with its credentials (see Before the first deploy in the CI/CD "
+            "docs)."
         )
         return 1
     status = result.data or {}
@@ -1520,7 +1521,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     ):
         print(f"{args.source.name} has no item: nothing to deploy.")
         return 0
-    load_credentials()
+    load_credentials(environment.name)
     check_tenant(environment)
     if connected is not None and not environment.git_connected:
         check_same_tenant(connected, environment)
