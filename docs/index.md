@@ -134,9 +134,6 @@ src/
     │   ├── api.py
     │   ├── auth.py
     │   └── scopes.py
-    ├── cd/
-    │   ├── __init__.py
-    │   └── support_files.py
     ├── core/
     │   ├── __init__.py
     │   ├── capacities.py

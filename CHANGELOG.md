@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pyfabricops git-connect`; `cicd-check` and a run that cannot read the
   Git status point at it.
 
+### Removed
+- `create_support_files()` and the `pyfabricops.cd` package, deprecated
+  in 0.14.0: `pyfabricops cicd-init` writes what a repository needs, and
+  `environments.yml` takes the place of `branches.json` (see Migrating in
+  the CI/CD docs).
+
 ### Fixed
 - A name that is not found no longer raises `TypeError` (`"/workspaces/" +
   None`): the 208 places in `pyfabricops.core` and `pyfabricops.items`
