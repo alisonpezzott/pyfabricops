@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `pyfabricops git-connect`: connects the workspace of the environment
+  connected to Git to the repository, as the service principal, in one
+  step: the source control connection (for Azure DevOps with the service
+  principal; for GitHub with `GITHUB_TOKEN`, or a token it asks for
+  without echo), the Git connection of the workspace on its branch and
+  `fabric-workspace`, the Git credentials of the service principal, and
+  the first commit or update. Run again, it leaves what is done as it is.
+
+### Changed
+- Every command reads the credentials of a local run from
+  `.env.<environment>` first, then `.env`, as `cicd-check` did.
+- The next steps of `cicd-init` push the repository, then run
+  `pyfabricops git-connect`; `cicd-check` and a run that cannot read the
+  Git status point at it.
+
 ### Fixed
 - A name that is not found no longer raises `TypeError` (`"/workspaces/" +
   None`): the 208 places in `pyfabricops.core` and `pyfabricops.items`

@@ -117,7 +117,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     )
     args = parser.parse_args(argv)
     environment = environment_of(args.environment)
-    load_credentials()
+    load_credentials(environment.name)
     check_tenant(environment)
     pf.set_auth_provider("env")
     workspace_id = pf.resolve_workspace(environment.workspace)

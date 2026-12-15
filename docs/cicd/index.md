@@ -22,16 +22,17 @@ connected to Git and whether there are Fabric Apps, then writes the
 repository. It calls nothing outside the folder. Then:
 
 1. Do the steps it lists, which are also in the `README.md` it writes:
-   the service principal, the credentials in GitHub or Azure DevOps, the
-   Git connection of dev (see [Before the first deploy](setup.md)).
+   the service principal and the credentials in GitHub or Azure DevOps
+   (see [Before the first deploy](setup.md)).
 2. Put the credentials of each environment in `.env.<environment>` (see
-   `.env.example`), and check everything:
+   `.env.example`).
+3. `git init`, commit, create `develop` from `main`, and push both.
+4. Connect dev to Git, and check everything:
 
     ```bash
+    pyfabricops git-connect
     pyfabricops cicd-check --plan
     ```
-
-3. `git init`, commit, create `develop` from `main`, and push.
 
 From then on, a merge to the branch of an environment deploys to it.
 

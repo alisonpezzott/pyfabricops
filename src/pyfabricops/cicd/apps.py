@@ -323,7 +323,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     if not apps:
         print(f"{environment.name}: no app to deploy.")
         return 0
-    load_credentials()
+    load_credentials(environment.name)
     check_tenant(environment)
     for app in apps:
         workspace_id, models = resolve(app)
