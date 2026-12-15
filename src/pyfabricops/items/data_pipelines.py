@@ -33,8 +33,11 @@ def list_data_pipelines(
         list_data_pipelines('123e4567-e89b-12d3-a456-426614174000')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/dataPipelines",
+        "/workspaces/" + workspace_id + "/dataPipelines",
         support_pagination=True,
     )
 
@@ -105,11 +108,13 @@ def get_data_pipeline(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
+    data_pipeline_id = resolve_data_pipeline(workspace_id, data_pipeline)
+    if not data_pipeline_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + workspace_id
-        + "/dataPipelines/"
-        + resolve_data_pipeline(workspace_id, data_pipeline),
+        "/workspaces/" + workspace_id + "/dataPipelines/" + data_pipeline_id,
     )
 
 
@@ -142,8 +147,12 @@ def update_data_pipeline(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     data_pipeline_id = resolve_data_pipeline(workspace_id, data_pipeline)
+    if not data_pipeline_id:
+        return None
 
     payload = {}
 
@@ -181,8 +190,12 @@ def delete_data_pipeline(workspace: str, data_pipeline: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     data_pipeline_id = resolve_data_pipeline(workspace_id, data_pipeline)
+    if not data_pipeline_id:
+        return None
 
     return api_request(
         "/workspaces/" + workspace_id + "/dataPipelines/" + data_pipeline_id,
@@ -209,8 +222,12 @@ def get_data_pipeline_definition(workspace: str, data_pipeline: str) -> dict:
     """
     # Resolving IDs
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     data_pipeline_id = resolve_data_pipeline(workspace_id, data_pipeline)
+    if not data_pipeline_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -251,8 +268,12 @@ def update_data_pipeline_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     data_pipeline_id = resolve_data_pipeline(workspace_id, data_pipeline)
+    if not data_pipeline_id:
+        return None
 
     params = {"updateMetadata": True}
     payload = {"definition": item_definition}
@@ -305,6 +326,8 @@ def create_data_pipeline(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {
         "displayName": display_name,

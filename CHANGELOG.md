@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- A name that is not found no longer raises `TypeError` (`"/workspaces/" +
+  None`): the 208 places in `pyfabricops.core` and `pyfabricops.items`
+  that built an endpoint from a `resolve_*` result now return None, with
+  the warning of the resolver, and call no API. Among them
+  `get_workspace`, `add_workspace_role_assignment`, `get_item`,
+  `delete_notebook` and the functions of folders, domains, connections
+  and dataflows.
+- `github_connect`, `ado_connect` and `update_from_git`, which return a
+  bool, return False when the workspace or connection is not found.
+- `bind_semantic_model_connection` no longer logs success when the API
+  refuses the binding, nor sends a request for a workspace, model or
+  connection that is not found; it logs the error of the API.
+
+---
+
 ## [0.14.0] - 2026-12-15
 
 ### Added

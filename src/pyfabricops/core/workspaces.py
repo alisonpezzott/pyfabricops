@@ -92,7 +92,10 @@ def get_workspace(
         get_workspace('MyProjectWorkspace', df=False) # Returns as list
         ```
     """
-    return api_request("/workspaces/" + resolve_workspace(workspace))
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
+    return api_request("/workspaces/" + workspace_id)
 
 
 @df
@@ -188,8 +191,11 @@ def update_workspace(
     if description:
         payload["description"] = description
 
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace),
+        "/workspaces/" + workspace_id,
         payload=payload,
         method="patch",
     )
@@ -219,7 +225,7 @@ def delete_workspace(workspace: str) -> None:
         return None
 
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace),
+        "/workspaces/" + workspace_id,
         method="delete",
     )
 
@@ -247,8 +253,11 @@ def list_workspace_role_assignments(
         list_workspace_role_assignments('123e4567-e89b-12d3-a456-426614174000')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/roleAssignments",
+        "/workspaces/" + workspace_id + "/roleAssignments",
         support_pagination=True,
     )
 
@@ -280,11 +289,11 @@ def get_workspace_role_assignment(
         )
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + resolve_workspace(workspace)
-        + "/roleAssignments/"
-        + user_uuid
+        "/workspaces/" + workspace_id + "/roleAssignments/" + user_uuid
     )
 
 
@@ -340,8 +349,11 @@ def add_workspace_role_assignment(
         )
     payload = {"principal": {"id": user_uuid, "type": user_type}, "role": role}
 
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/roleAssignments",
+        "/workspaces/" + workspace_id + "/roleAssignments",
         payload=payload,
         method="post",
     )
@@ -388,6 +400,8 @@ def update_workspace_role_assignment(
     payload = {"role": role}
 
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     return api_request(
         "/workspaces/" + workspace_id + "/roleAssignments/" + user_uuid,
@@ -418,11 +432,11 @@ def delete_workspace_role_assignment(
         )
     ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + resolve_workspace(workspace)
-        + "/roleAssignments/"
-        + user_uuid,
+        "/workspaces/" + workspace_id + "/roleAssignments/" + user_uuid,
         method="delete",
     )
 
@@ -447,8 +461,11 @@ def assign_to_capacity(workspace: str, capacity: str) -> None:
         ```
     """
     payload = {"capacityId": resolve_capacity(capacity)}
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     response = api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/assignToCapacity",
+        "/workspaces/" + workspace_id + "/assignToCapacity",
         payload=payload,
         method="post",
         return_raw=True,
@@ -479,10 +496,11 @@ def unassign_from_capacity(workspace: str) -> None:
         unassign_from_capacity('123e4567-e89b-12d3-a456-426614174000')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     response = api_request(
-        "/workspaces/"
-        + resolve_workspace(workspace)
-        + "/unassignFromCapacity",
+        "/workspaces/" + workspace_id + "/unassignFromCapacity",
         method="post",
         return_raw=True,
     )

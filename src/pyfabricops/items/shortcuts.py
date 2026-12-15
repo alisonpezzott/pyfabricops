@@ -79,8 +79,12 @@ def list_shortcuts(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -122,7 +126,11 @@ def get_shortcut(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
     return api_request(
         endpoint="/workspaces/"
         + workspace_id
@@ -157,7 +165,11 @@ def delete_shortcut(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
     return api_request(
         endpoint="/workspaces/"
         + workspace_id
@@ -258,8 +270,12 @@ def create_shortcut(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
 
     available_conflict_policies = [
         "Abort",

@@ -28,8 +28,11 @@ def list_reports(
     Returns:
         (Union[DataFrame, List[Dict[str, Any]], None]): A list of reports or a DataFrame if df is True.
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/" + resolve_workspace(workspace) + "/reports",
+        endpoint="/workspaces/" + workspace_id + "/reports",
         support_pagination=True,
     )
 
@@ -89,7 +92,11 @@ def get_report(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     report_id = resolve_report(workspace, report)
+    if not report_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/reports/" + report_id,
     )
@@ -132,6 +139,8 @@ def create_report(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 
@@ -185,7 +194,11 @@ def update_report(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     report_id = resolve_report(workspace, report)
+    if not report_id:
+        return None
 
     payload = {}
 
@@ -219,7 +232,11 @@ def delete_report(workspace: str, report: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     report_id = resolve_report(workspace, report)
+    if not report_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/reports/" + report_id,
@@ -249,8 +266,12 @@ def get_report_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     report_id = resolve_report(workspace, report)
+    if not report_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -295,7 +316,11 @@ def update_report_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     report_id = resolve_report(workspace, report)
+    if not report_id:
+        return None
     params = {"updateMetadata": True}
     payload = {"definition": item_definition}
     return api_request(

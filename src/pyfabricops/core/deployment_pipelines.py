@@ -95,9 +95,10 @@ def get_deployment_pipeline(
         get_deployment_pipeline('MyProjectPipeline', df=False) # Returns as list
         ```
     """
-    return api_request(
-        "/deploymentPipelines/" + resolve_deployment_pipeline(pipeline)
-    )
+    deployment_pipeline_id = resolve_deployment_pipeline(pipeline)
+    if not deployment_pipeline_id:
+        return None
+    return api_request("/deploymentPipelines/" + deployment_pipeline_id)
 
 
 def resolve_deployment_pipeline_stage(
@@ -309,10 +310,11 @@ def add_deployment_pipeline_role_assignment(
         )
     payload = {"principal": {"id": user_uuid, "type": user_type}, "role": role}
 
+    deployment_pipeline_id = resolve_deployment_pipeline(pipeline)
+    if not deployment_pipeline_id:
+        return None
     return api_request(
-        "/deploymentPipelines/"
-        + resolve_deployment_pipeline(pipeline)
-        + "/roleAssignments",
+        "/deploymentPipelines/" + deployment_pipeline_id + "/roleAssignments",
         payload=payload,
         method="post",
     )
@@ -340,10 +342,11 @@ def list_deployment_pipeline_role_assignments(
         list_deployment_pipeline_role_assignments('123e4567-e89b-12d3-a456-426614174000')
         ```
     """
+    deployment_pipeline_id = resolve_deployment_pipeline(pipeline)
+    if not deployment_pipeline_id:
+        return None
     return api_request(
-        "/deploymentPipelines/"
-        + resolve_deployment_pipeline(pipeline)
-        + "/roleAssignments",
+        "/deploymentPipelines/" + deployment_pipeline_id + "/roleAssignments",
         method="GET",
         support_pagination=True,
     )
@@ -429,10 +432,11 @@ def deploy_stage_content(
     if options:
         payload["options"] = options
 
+    deployment_pipeline_id = resolve_deployment_pipeline(pipeline)
+    if not deployment_pipeline_id:
+        return None
     return api_request(
-        "/deploymentPipelines/"
-        + resolve_deployment_pipeline(pipeline)
-        + "/deploy",
+        "/deploymentPipelines/" + deployment_pipeline_id + "/deploy",
         method="POST",
         payload=payload,
         support_lro=True,
