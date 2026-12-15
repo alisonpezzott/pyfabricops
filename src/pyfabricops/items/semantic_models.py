@@ -29,10 +29,11 @@ def list_semantic_models(
     Returns:
         (Union[DataFrame, List[Dict[str, Any]], None]): A list of semantic models or a DataFrame if df is True.
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/semanticModels",
+        endpoint="/workspaces/" + workspace_id + "/semanticModels",
         support_pagination=True,
     )
 
@@ -96,7 +97,11 @@ def get_semantic_model(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     semantic_model_id = resolve_semantic_model(workspace, semantic_model)
+    if not semantic_model_id:
+        return None
     return api_request(
         endpoint="/workspaces/"
         + workspace_id
@@ -142,6 +147,8 @@ def create_semantic_model(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 
@@ -197,7 +204,11 @@ def update_semantic_model(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     semantic_model_id = resolve_semantic_model(workspace, semantic_model)
+    if not semantic_model_id:
+        return None
 
     payload = {}
 
@@ -240,7 +251,11 @@ def delete_semantic_model(workspace: str, semantic_model: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     semantic_model_id = resolve_semantic_model(workspace, semantic_model)
+    if not semantic_model_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -273,8 +288,12 @@ def get_semantic_model_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     semantic_model_id = resolve_semantic_model(workspace, semantic_model)
+    if not semantic_model_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -319,7 +338,11 @@ def update_semantic_model_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     semantic_model_id = resolve_semantic_model(workspace, semantic_model)
+    if not semantic_model_id:
+        return None
     params = {"updateMetadata": True}
     payload = {"definition": item_definition}
     return api_request(

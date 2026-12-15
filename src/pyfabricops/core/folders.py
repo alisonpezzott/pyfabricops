@@ -33,8 +33,11 @@ def list_folders(
         list_folders('123e4567-e89b-12d3-a456-426614174000')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/folders",
+        "/workspaces/" + workspace_id + "/folders",
         support_pagination=True,
     )
 
@@ -126,11 +129,13 @@ def get_folder(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
+    folder_id = resolve_folder(workspace_id, folder)
+    if not folder_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + workspace_id
-        + "/folders/"
-        + resolve_folder(workspace_id, folder),
+        "/workspaces/" + workspace_id + "/folders/" + folder_id,
     )
 
 
@@ -165,6 +170,8 @@ def create_folder(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name}
 
@@ -198,12 +205,14 @@ def delete_folder(workspace: str, folder: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
+    folder_id = resolve_folder(workspace_id, folder)
+    if not folder_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + workspace_id
-        + "/folders/"
-        + resolve_folder(workspace_id, folder),
+        "/workspaces/" + workspace_id + "/folders/" + folder_id,
         method="delete",
     )
 
@@ -234,6 +243,8 @@ def delete_empty_folders(workspace: str) -> None:
     from ..items.items import list_items  # local import avoids circular dep
 
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     while True:
         folders = list_folders(workspace_id, df=False) or []
@@ -296,14 +307,16 @@ def update_folder(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name}
 
+    folder_id = resolve_folder(workspace_id, folder)
+    if not folder_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + workspace_id
-        + "/folders/"
-        + resolve_folder(workspace_id, folder),
+        "/workspaces/" + workspace_id + "/folders/" + folder_id,
         payload=payload,
         method="patch",
     )
@@ -341,6 +354,8 @@ def move_folder(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {}
 
@@ -349,12 +364,11 @@ def move_folder(
             "targetFolderId": resolve_folder(workspace_id, target_folder)
         }
 
+    folder_id = resolve_folder(workspace_id, folder)
+    if not folder_id:
+        return None
     return api_request(
-        "/workspaces/"
-        + workspace_id
-        + "/folders/"
-        + resolve_folder(workspace_id, folder)
-        + "/move",
+        "/workspaces/" + workspace_id + "/folders/" + folder_id + "/move",
         payload=payload,
         method="post",
     )

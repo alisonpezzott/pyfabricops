@@ -35,8 +35,11 @@ def list_lakehouses(
         list_lakehouses('MyProjectWorkspace')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/" + resolve_workspace(workspace) + "/lakehouses",
+        endpoint="/workspaces/" + workspace_id + "/lakehouses",
         support_pagination=True,
     )
 
@@ -167,6 +170,8 @@ def create_lakehouse(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name}
 
@@ -218,7 +223,11 @@ def update_lakehouse(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
 
     payload = {}
 
@@ -253,7 +262,11 @@ def delete_lakehouse(workspace: str, lakehouse: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     lakehouse_id = resolve_lakehouse(workspace_id, lakehouse)
+    if not lakehouse_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/lakehouses/" + lakehouse_id,
         method="delete",

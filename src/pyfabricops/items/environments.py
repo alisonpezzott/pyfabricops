@@ -36,6 +36,8 @@ def list_environments(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/environments",
         support_pagination=True,
@@ -125,8 +127,12 @@ def get_environment(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -166,8 +172,12 @@ def update_environment(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     payload = {}
 
@@ -208,8 +218,12 @@ def delete_environment(workspace: str, environment: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -240,8 +254,12 @@ def get_environment_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -283,8 +301,12 @@ def update_environment_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     payload = {"definition": environment_definition}
 
@@ -336,6 +358,8 @@ def create_environment(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {
         "displayName": display_name,
@@ -386,8 +410,12 @@ def publish_environment(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     params = {"beta": False}
 
@@ -423,8 +451,12 @@ def get_environment_spark_compute(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -488,8 +520,12 @@ def update_environment_spark_compute(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     if pool:
         _pool = get_workspace_custom_pool(workspace_id, pool, df=False)
@@ -562,8 +598,12 @@ def export_environment_external_libraries(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -596,7 +636,11 @@ def import_environment_external_libraries(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     environment_id = resolve_environment(workspace_id, environment)
+    if not environment_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"

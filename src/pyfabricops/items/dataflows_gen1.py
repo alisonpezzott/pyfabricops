@@ -29,8 +29,11 @@ def list_dataflows_gen1(
     Returns:
         (Union[DataFrame, List[Dict[str, Any]], None]): A list of Gen1 dataflows or a DataFrame if df is True.
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/groups/" + resolve_workspace(workspace) + "/dataflows",
+        endpoint="/groups/" + workspace_id + "/dataflows",
         audience="powerbi",
         method="get",
         support_pagination=True,
@@ -103,12 +106,14 @@ def get_dataflow_gen1(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
+    dataflow_gen1_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_gen1_id:
+        return None
     return api_request(
-        endpoint="/groups/"
-        + workspace_id
-        + "/dataflows/"
-        + resolve_dataflow_gen1(workspace_id, dataflow),
+        endpoint="/groups/" + workspace_id + "/dataflows/" + dataflow_gen1_id,
         method="get",
         audience="powerbi",
     )
@@ -132,8 +137,12 @@ def get_dataflow_gen1_definition(workspace: str, dataflow: str) -> dict | None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/groups/" + workspace_id + "/dataflows/" + dataflow_id,
@@ -169,8 +178,12 @@ def update_dataflow_gen1_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     params = {"updateMetadata": True}
     payload = {"definition": item_definition}
@@ -221,6 +234,8 @@ def create_dataflow_gen1(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {
         "displayName": display_name,
@@ -272,8 +287,12 @@ def update_dataflow_gen1(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     payload = {}
 
@@ -309,8 +328,12 @@ def delete_dataflow_gen1(workspace: str, dataflow: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/groups/" + workspace_id + "/dataflows/" + dataflow_id,
@@ -334,8 +357,12 @@ def takeover_dataflow_gen1(workspace: str, dataflow: str) -> bool | None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/groups/"
@@ -376,8 +403,12 @@ def refresh_dataflow_gen1(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     payload = {"notifyOption": notify_option}
 
@@ -422,8 +453,12 @@ def get_dataflow_gen1_transactions(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/groups/"
@@ -462,8 +497,12 @@ def get_dataflows_gen1_datasources(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen1(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/groups/"
