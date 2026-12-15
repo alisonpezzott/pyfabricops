@@ -35,8 +35,11 @@ def list_warehouses(
         list_warehouses('MyProjectWorkspace')
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/" + resolve_workspace(workspace) + "/warehouses",
+        endpoint="/workspaces/" + workspace_id + "/warehouses",
         support_pagination=True,
     )
 
@@ -163,6 +166,8 @@ def create_warehouse(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name}
 
@@ -215,7 +220,11 @@ def update_warehouse(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     warehouse_id = resolve_warehouse(workspace_id, warehouse)
+    if not warehouse_id:
+        return None
 
     payload = {}
 
@@ -250,7 +259,11 @@ def delete_warehouse(workspace: str, warehouse: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     warehouse_id = resolve_warehouse(workspace_id, warehouse)
+    if not warehouse_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/warehouses/" + warehouse_id,
         method="delete",

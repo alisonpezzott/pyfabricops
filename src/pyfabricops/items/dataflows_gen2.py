@@ -30,6 +30,8 @@ def list_dataflows_gen2(
         list | pandas.DataFrame | None: A list of dataflows if successful, otherwise None.
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/dataflows",
@@ -115,8 +117,12 @@ def get_dataflow_gen2(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen2(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/dataflows/" + dataflow_id,
@@ -153,8 +159,12 @@ def update_dataflow_gen2(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen2(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     payload = {}
 
@@ -192,8 +202,12 @@ def delete_dataflow_gen2(workspace: str, dataflow: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen2(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/dataflows/" + dataflow_id,
@@ -222,8 +236,12 @@ def get_dataflow_gen2_definition(
     """
     # Resolving IDs
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen2(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -264,8 +282,12 @@ def update_dataflow_gen2_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     dataflow_id = resolve_dataflow_gen2(workspace_id, dataflow)
+    if not dataflow_id:
+        return None
 
     payload = {"definition": item_definition}
 
@@ -316,6 +338,8 @@ def create_dataflow_gen2(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 

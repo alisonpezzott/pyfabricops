@@ -29,10 +29,11 @@ def list_variable_libraries(
     Returns:
         (Union[DataFrame, List[Dict[str, Any]], None]): A list of variable libraries or a DataFrame if df is True.
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/VariableLibraries",
+        endpoint="/workspaces/" + workspace_id + "/VariableLibraries",
         support_pagination=True,
     )
 
@@ -96,7 +97,11 @@ def get_variable_library(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     variable_library_id = resolve_variable_library(workspace, variable_library)
+    if not variable_library_id:
+        return None
     return api_request(
         endpoint="/workspaces/"
         + workspace_id
@@ -142,6 +147,8 @@ def create_variable_library(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 
@@ -195,7 +202,11 @@ def update_variable_library(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     variable_library_id = resolve_variable_library(workspace, variable_library)
+    if not variable_library_id:
+        return None
 
     payload = {}
 
@@ -232,7 +243,11 @@ def delete_variable_library(workspace: str, variable_library: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     variable_library_id = resolve_variable_library(workspace, variable_library)
+    if not variable_library_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -265,8 +280,12 @@ def get_variable_library_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     variable_library_id = resolve_variable_library(workspace, variable_library)
+    if not variable_library_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -311,6 +330,8 @@ def update_variable_library_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     resolve_variable_library(workspace, variable_library)
     params = {"updateMetadata": True}
     payload = {"definition": item_definition}

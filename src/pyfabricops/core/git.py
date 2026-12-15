@@ -55,11 +55,11 @@ def github_connect(
     """
     workspace_id = resolve_workspace(workspace)
     if not workspace_id:
-        return None
+        return False
 
     connection_id = resolve_connection(connection)
     if not connection_id:
-        return None
+        return False
 
     # Prepare the payload for the Git connection
     payload = {
@@ -227,7 +227,7 @@ def update_from_git(
     """
     workspace_id = resolve_workspace(workspace)
     if not workspace_id:
-        return None
+        return False
 
     # Maximum number of attempts to poll/update the workspace
     MAX_RETRIES = 10
@@ -402,8 +402,11 @@ def git_disconnect(
         )
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     response = api_request(
-        "/workspaces/" + resolve_workspace(workspace) + "/git/disconnect",
+        "/workspaces/" + workspace_id + "/git/disconnect",
         method="post",
         credential_type=credential_type,
         return_raw=True,
@@ -445,10 +448,11 @@ def get_git_connection(
         )
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/git/connection",
+        endpoint="/workspaces/" + workspace_id + "/git/connection",
         credential_type=credential_type,
     )
 
@@ -482,10 +486,11 @@ def get_my_git_credentials(
         )
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/git/myGitCredentials",
+        endpoint="/workspaces/" + workspace_id + "/git/myGitCredentials",
         credential_type=credential_type,
     )
 
@@ -542,10 +547,11 @@ def update_my_git_connection(
     elif request_body_type == "UpdateGitCredentialsToNoneRequest":
         payload = payload_none
 
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/git/myGitCredentials",
+        endpoint="/workspaces/" + workspace_id + "/git/myGitCredentials",
         method="patch",
         payload=payload,
         credential_type=credential_type,
@@ -610,10 +616,11 @@ def ado_connect(
             "connectionId": connection_id,
         },
     }
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return False
     return api_request(
-        endpoint="/workspaces/"
-        + resolve_workspace(workspace)
-        + "/git/connect",
+        endpoint="/workspaces/" + workspace_id + "/git/connect",
         method="post",
         payload=payload,
         credential_type=credential_type,

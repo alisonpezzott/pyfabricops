@@ -47,6 +47,11 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "write the Fabric Apps of the workspace connected to Git into the "
         "repository",
     ),
+    "git-connect": (
+        "git_connect",
+        "connect the workspace connected to Git to the repository, with the "
+        "service principal",
+    ),
     "git-credentials": (
         "git_credentials",
         "give the service principal Git credentials on the workspace "

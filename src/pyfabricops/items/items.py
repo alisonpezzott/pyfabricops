@@ -35,6 +35,8 @@ def list_items(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/items",
         support_pagination=True,
@@ -122,8 +124,12 @@ def get_item(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/items/" + item_id,
@@ -160,8 +166,12 @@ def update_item(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     payload = {}
 
@@ -202,7 +212,11 @@ def move_item(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     payload = {}
     if target_folder is not None:
@@ -238,8 +252,12 @@ def delete_item(workspace: str, item: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/items/" + item_id,
@@ -275,8 +293,12 @@ def get_item_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -319,8 +341,12 @@ def update_item_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     item_id = resolve_item(workspace_id, item)
+    if not item_id:
+        return None
 
     payload = {"definition": item_definition}
 
@@ -378,6 +404,8 @@ def create_item(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 

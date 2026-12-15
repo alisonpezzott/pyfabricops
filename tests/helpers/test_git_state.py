@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -824,8 +825,10 @@ def test_a_lock_timeout_waits_on_git_too(
     released = MagicMock(
         side_effect=lambda seconds: other.__exit__(None, None, None)
     )
+    # The module's own time only: subprocess waits with time.sleep too.
     monkeypatch.setattr(
-        "pyfabricops.helpers.deployment_state.time.sleep", released
+        "pyfabricops.helpers.deployment_state.time",
+        SimpleNamespace(sleep=released, monotonic=time.monotonic),
     )
 
     with _backend(checkout(), lock_timeout=30).lock("prod") as held:

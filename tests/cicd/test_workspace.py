@@ -6,13 +6,23 @@ import base64
 import io
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+import pyfabricops as pf
+from pyfabricops.cicd import credentials
+from pyfabricops.cicd.credentials import hide
 from pyfabricops.cicd.workspace import (
     SourceItem,
     app_definition,
     by_hand,
+    delete_orphans,
     fabric_apps,
+    list_workspace,
+    require_workspace,
     unsupported,
+    without_capacity,
 )
 
 DEV_MODEL = "3c1b17f2-9ee9-4c03-bcbb-bf2e47c5fdb1"
@@ -83,3 +93,50 @@ def test_without_ids_the_frontend_goes_as_it_is(tmp_path: Path) -> None:
     (part,) = app_definition(app, None)["parts"]
 
     assert base64.b64decode(part["payload"]) == b"PK as it is"
+
+
+def test_the_log_names_the_workspace_of_a_run_by_its_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(credentials, "_NAMES", {})
+    monkeypatch.setattr(pf, "resolve_workspace", lambda name: PROD_MODEL)
+    assert require_workspace("Sales - Prod", "prod") == PROD_MODEL
+    assert hide(f"workspace '{PROD_MODEL}'") == "workspace 'prod'"
+
+
+def test_a_workspace_that_cannot_be_read_is_named_by_its_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(credentials, "_NAMES", {PROD_MODEL: "prod"})
+    monkeypatch.setattr(pf, "list_items", lambda *args, **kwargs: None)
+    monkeypatch.setattr(pf, "get_workspace", lambda *args, **kwargs: None)
+    with pytest.raises(SystemExit, match="workspace prod") as listed:
+        list_workspace(PROD_MODEL)
+    with pytest.raises(SystemExit, match="workspace prod") as read:
+        without_capacity(PROD_MODEL, [item("Lakehouse", "Sales")])
+    assert PROD_MODEL not in str(listed.value) + str(read.value)
+
+
+def test_an_error_of_fabric_is_printed_without_ids(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(credentials, "_NAMES", {})
+    item_id = DEV_MODEL
+    monkeypatch.setattr(
+        pf,
+        "list_items",
+        lambda *args, **kwargs: [
+            {"type": "Report", "displayName": "Sales", "id": item_id}
+        ],
+    )
+    monkeypatch.setattr(
+        pf,
+        "api_request",
+        lambda *args, **kwargs: SimpleNamespace(
+            success=False, error=f"Item {item_id} is locked."
+        ),
+    )
+    assert not delete_orphans(PROD_MODEL, [("Report", "Sales")])
+    out = capsys.readouterr().out
+    assert "could not delete it: Item <id> is locked." in out
+    assert item_id not in out

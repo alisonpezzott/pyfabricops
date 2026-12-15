@@ -34,6 +34,8 @@ def list_workspace_custom_pools(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/spark/pools",
         support_pagination=True,
@@ -127,10 +129,14 @@ def get_workspace_custom_pool(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     workspace_custom_pool_id = resolve_workspace_custom_pool(
         workspace_id, workspace_custom_pool
     )
+    if not workspace_custom_pool_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -192,6 +198,8 @@ def create_workspace_custom_pool(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {}
 
@@ -280,10 +288,14 @@ def update_workspace_custom_pool(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     workspace_custom_pool_id = resolve_workspace_custom_pool(
         workspace_id, workspace_custom_pool
     )
+    if not workspace_custom_pool_id:
+        return None
 
     payload = {}
 
@@ -343,10 +355,14 @@ def delete_workspace_custom_pool(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     workspace_custom_pool_id = resolve_workspace_custom_pool(
         workspace_id, workspace_custom_pool
     )
+    if not workspace_custom_pool_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -381,6 +397,8 @@ def get_workspace_spark_settings(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/spark/settings"
@@ -444,6 +462,8 @@ def update_workspace_spark_settings(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {}
 

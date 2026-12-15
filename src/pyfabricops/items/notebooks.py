@@ -35,8 +35,11 @@ def list_notebooks(
         list_notebooks('MyProjectWorkspace', df=True)
         ```
     """
+    workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     return api_request(
-        endpoint="/workspaces/" + resolve_workspace(workspace) + "/notebooks",
+        endpoint="/workspaces/" + workspace_id + "/notebooks",
         support_pagination=True,
     )
 
@@ -117,8 +120,12 @@ def get_notebook(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     notebook_id = resolve_notebook(workspace_id, notebook)
+    if not notebook_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/notebooks/" + notebook_id,
@@ -155,8 +162,12 @@ def update_notebook(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     notebook_id = resolve_notebook(workspace_id, notebook)
+    if not notebook_id:
+        return None
 
     payload = {}
 
@@ -194,8 +205,12 @@ def delete_notebook(workspace: str, notebook: str) -> None:
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     notebook_id = resolve_notebook(workspace_id, notebook)
+    if not notebook_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/" + workspace_id + "/notebooks/" + notebook_id,
@@ -223,8 +238,12 @@ def get_notebook_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     notebook_id = resolve_notebook(workspace_id, notebook)
+    if not notebook_id:
+        return None
 
     return api_request(
         endpoint="/workspaces/"
@@ -264,8 +283,12 @@ def update_notebook_definition(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     notebook_id = resolve_notebook(workspace_id, notebook)
+    if not notebook_id:
+        return None
 
     payload = {"definition": item_definition}
 
@@ -314,6 +337,8 @@ def create_notebook(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
 
     payload = {"displayName": display_name, "definition": item_definition}
 

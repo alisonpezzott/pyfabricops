@@ -158,8 +158,11 @@ def delete_tag(tag: str) -> None:
     Refs:
         https://learn.microsoft.com/en-us/rest/api/fabric/admin/tags/delete-tag
     """
+    tag_id = resolve_tag(tag)
+    if not tag_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_tag(tag),
+        "/admin/domains/" + tag_id,
         method="delete",
     )
 
@@ -193,8 +196,11 @@ def update_tag(
     """
     payload = {"displayName": display_name}
 
+    tag_id = resolve_tag(tag)
+    if not tag_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_tag(tag),
+        "/admin/domains/" + tag_id,
         payload=payload,
         method="patch",
     )

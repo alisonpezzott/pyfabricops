@@ -13,8 +13,10 @@ pyfabricops <command> --help
 
 Commands that call Fabric read the service principal from `FAB_TENANT_ID`,
 `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET`: from the environment of the
-process in a pipeline, or from `.env` at the root of the repository
-locally. They print no secret and no ID of the tenant.
+process in a pipeline, or locally from `.env.<environment>` at the root of
+the repository, such as `.env.prod`, then from `.env`. They print no secret
+and no ID: the log of `deploy` names a workspace by its environment, such as
+`prod`.
 
 | Command | What it does |
 | :--- | :--- |
@@ -25,6 +27,7 @@ locally. They print no secret and no ID of the tenant.
 | [`resolve`](#resolve) | Tells a pipeline run what to deploy, and to which environments. |
 | [`environments`](#environments) | Lists or checks the environments of `environments.yml`. |
 | [`export-apps`](#export-apps) | Writes the Fabric Apps of the workspace connected to Git into the repository. |
+| [`git-connect`](#git-connect) | Connects the workspace connected to Git to the repository, with the service principal. |
 | [`git-credentials`](#git-credentials) | Gives the service principal Git credentials on the workspace connected to Git. |
 
 ## cicd-init
@@ -156,11 +159,33 @@ Writes the Fabric Apps of the workspace connected to Git into
 | `--apps` | Only these apps, by name, comma-separated. |
 | `--check` | Writes nothing; exits with 1 when an app differs from the repository. |
 
+## git-connect
+
+Connects the workspace of the environment connected to Git to the
+repository, once, as the service principal: the source control
+connection, the Git connection of the workspace on its branch and the
+folder `fabric-workspace`, the Git credentials of the service principal,
+and the first commit or update. See [Connect dev to Git](setup.md#connect-dev-to-git).
+
+```bash
+pyfabricops git-connect
+pyfabricops git-connect --owner <object ID of a user>
+```
+
+| Option | What it does |
+| :--- | :--- |
+| `--environment` | The environment connected to Git. Default: the one of `environments.yml`. |
+| `--repository` | The URL of the repository. Default: the remote `origin` of the checkout. |
+| `--connection` | The source control connection, by name or ID. Default: the one that points at the repository, created when there is none. |
+| `--owner` | The Entra object ID of a user to make an owner of a connection it creates; repeatable. |
+| `--no-commit` | Does not commit the items of the workspace to an empty branch. |
+
 ## git-credentials
 
-Gives the service principal Git credentials of its own on the workspace
-connected to Git, which the update from Git needs. See
-[Git credentials of the service principal](setup.md#git-credentials-of-the-service-principal).
+Gives the service principal Git credentials of its own on a workspace
+connected to Git by hand, which the update from Git needs.
+`pyfabricops git-connect` does it too. See
+[Connect dev to Git](setup.md#connect-dev-to-git).
 
 | Option | What it does |
 | :--- | :--- |

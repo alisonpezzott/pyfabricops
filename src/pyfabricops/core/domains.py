@@ -101,8 +101,11 @@ def get_domain(
         )
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain) + "?preview=false",
+        "/admin/domains/" + domain_id + "?preview=false",
     )
 
 
@@ -165,8 +168,11 @@ def delete_domain(domain: str) -> None:
         delete_domain('98f6b7c8-1234-5678-90ab-cdef12345678')
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain),
+        "/admin/domains/" + domain_id,
         method="delete",
     )
 
@@ -207,8 +213,11 @@ def update_domain(
     if description:
         payload["description"] = description
 
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain),
+        "/admin/domains/" + domain_id,
         payload=payload,
         method="patch",
     )
@@ -236,8 +245,11 @@ def list_domain_workspaces(
         list_domain_workspaces('Financial')
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     resp = api_request(
-        "/admin/domains/" + resolve_domain(domain) + "/workspaces",
+        "/admin/domains/" + domain_id + "/workspaces",
         support_pagination=True,
     )
     return resp
@@ -265,8 +277,11 @@ def list_domain_role_assignments(
         list_domain_role_assignments('Financial')
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     resp = api_request(
-        "/admin/domains/" + resolve_domain(domain) + "/roleAssignments",
+        "/admin/domains/" + domain_id + "/roleAssignments",
         support_pagination=True,
     )
     return resp
@@ -325,10 +340,11 @@ def domain_role_assignments_bulk_assign(
         )
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     resp = api_request(
-        "/admin/domains/"
-        + resolve_domain(domain)
-        + "/roleAssignments/bulkAssign",
+        "/admin/domains/" + domain_id + "/roleAssignments/bulkAssign",
         method="post",
         payload=payload,
     )
@@ -388,10 +404,11 @@ def domain_role_assignments_bulk_unassign(
         )
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     resp = api_request(
-        "/admin/domains/"
-        + resolve_domain(domain)
-        + "/roleAssignments/bulkUnassign",
+        "/admin/domains/" + domain_id + "/roleAssignments/bulkUnassign",
         method="post",
         payload=payload,
     )
@@ -426,10 +443,11 @@ def domain_sync_role_assignments_to_subdomain(
         ```
     """
     payload = {"role": role}
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     resp = api_request(
-        "/admin/domains/"
-        + resolve_domain(domain)
-        + "/roleAssignments/syncToSubdomains",
+        "/admin/domains/" + domain_id + "/roleAssignments/syncToSubdomains",
         method="post",
         payload=payload,
     )
@@ -455,8 +473,11 @@ def unassign_all_domain_workspaces(domain: str) -> None:
 
         ```
     """
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain) + "/unassignAllWorkspaces",
+        "/admin/domains/" + domain_id + "/unassignAllWorkspaces",
         method="post",
     )
 
@@ -491,8 +512,11 @@ def assign_domain_workspaces_by_ids(
         ```
     """
     payload = {"workspacesIds": workspaces}
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain) + "/assignWorkspaces",
+        "/admin/domains/" + domain_id + "/assignWorkspaces",
         method="post",
         payload=payload,
     )
@@ -528,8 +552,11 @@ def unassign_domain_workspaces_by_ids(
         ```
     """
     payload = {"workspacesIds": workspaces}
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/" + resolve_domain(domain) + "/unassignWorkspaces",
+        "/admin/domains/" + domain_id + "/unassignWorkspaces",
         method="post",
         payload=payload,
     )
@@ -566,10 +593,11 @@ def assign_domain_workspaces_by_capacities(
         ```
     """
     payload = {"capacitiesIds": capacities}
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/"
-        + resolve_domain(domain)
-        + "/assignWorkspacesByCapacities",
+        "/admin/domains/" + domain_id + "/assignWorkspacesByCapacities",
         method="post",
         payload=payload,
         support_lro=True,
@@ -606,10 +634,11 @@ def assign_domain_workspaces_by_principals(
         ```
     """
     payload = {"principals": principals}
+    domain_id = resolve_domain(domain)
+    if not domain_id:
+        return None
     return api_request(
-        "/admin/domains/"
-        + resolve_domain(domain)
-        + "/assignWorkspacesByPrincipals",
+        "/admin/domains/" + domain_id + "/assignWorkspacesByPrincipals",
         method="post",
         payload=payload,
         support_lro=True,

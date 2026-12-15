@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-15
+
+### Added
+- `pyfabricops git-connect`: connects the workspace of the environment
+  connected to Git to the repository, as the service principal, in one
+  step: the source control connection (for Azure DevOps with the service
+  principal; for GitHub with `GITHUB_TOKEN`, or a token it asks for
+  without echo), the Git connection of the workspace on its branch and
+  `fabric-workspace`, the Git credentials of the service principal, and
+  the first commit or update. Run again, it leaves what is done as it is.
+
+### Changed
+- Every command reads the credentials of a local run from
+  `.env.<environment>` first, then `.env`, as `cicd-check` did.
+- The next steps of `cicd-init` push the repository, then run
+  `pyfabricops git-connect`; `cicd-check` and a run that cannot read the
+  Git status point at it.
+
+### Removed
+- `create_support_files()` and the `pyfabricops.cd` package, deprecated
+  in 0.14.0: `pyfabricops cicd-init` writes what a repository needs, and
+  `environments.yml` takes the place of `branches.json` (see Migrating in
+  the CI/CD docs).
+
+### Fixed
+- A name that is not found no longer raises `TypeError` (`"/workspaces/" +
+  None`): the 208 places in `pyfabricops.core` and `pyfabricops.items`
+  that built an endpoint from a `resolve_*` result now return None, with
+  the warning of the resolver, and call no API. Among them
+  `get_workspace`, `add_workspace_role_assignment`, `get_item`,
+  `delete_notebook` and the functions of folders, domains, connections
+  and dataflows.
+- `github_connect`, `ado_connect` and `update_from_git`, which return a
+  bool, return False when the workspace or connection is not found.
+- `bind_semantic_model_connection` no longer logs success when the API
+  refuses the binding, nor sends a request for a workspace, model or
+  connection that is not found; it logs the error of the API.
+- `pyfabricops deploy` printed the ID of the workspace in the lines of
+  pyfabricops, such as "1 item(s) deployed to workspace '<ID>'", and other
+  IDs in the errors of Fabric. Its log now names the workspace by its
+  environment, such as `prod`, and writes `<id>` for any other ID.
+
+---
+
 ## [0.14.0] - 2026-12-15
 
 ### Added
@@ -1125,7 +1169,11 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.12.1...v0.14.0
+[0.12.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.8.1...v0.9.0

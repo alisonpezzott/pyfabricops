@@ -93,7 +93,10 @@ def get_connection(
         get_connection('MyProjectConnection', df=False) # Returns as list
         ```
     """
-    return api_request("/connections/" + resolve_connection(connection))
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
+    return api_request("/connections/" + connection_id)
 
 
 def delete_connection(connection: str) -> None:
@@ -111,9 +114,10 @@ def delete_connection(connection: str) -> None:
         delete_connection("123e4567-e89b-12d3-a456-426614174000")
         ```
     """
-    return api_request(
-        "/connections/" + resolve_connection(connection), method="delete"
-    )
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
+    return api_request("/connections/" + connection_id, method="delete")
 
 
 @df
@@ -138,8 +142,11 @@ def list_connection_role_assignments(
         list_connection_role_assignments("123e4567-e89b-12d3-a456-426614174000")
         ```
     """
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
     return api_request(
-        "/connections/" + resolve_connection(connection) + "/roleAssignments",
+        "/connections/" + connection_id + "/roleAssignments",
         support_pagination=True,
     )
 
@@ -183,8 +190,11 @@ def add_connection_role_assignment(
         "role": role,
     }
 
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
     return api_request(
-        "/connections/" + resolve_connection(connection) + "/roleAssignments",
+        "/connections/" + connection_id + "/roleAssignments",
         method="post",
         payload=payload,
     )
@@ -214,11 +224,11 @@ def get_connection_role_assignment(
         )
         ```
     """
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
     return api_request(
-        "/connections/"
-        + resolve_connection(connection)
-        + "/roleAssignments/"
-        + user_uuid,
+        "/connections/" + connection_id + "/roleAssignments/" + user_uuid,
     )
 
 
@@ -254,11 +264,11 @@ def update_connection_role_assignment(
         ```
     """
     payload = {"role": role}
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
     return api_request(
-        "/connections/"
-        + resolve_connection(connection)
-        + "/roleAssignments/"
-        + user_uuid,
+        "/connections/" + connection_id + "/roleAssignments/" + user_uuid,
         method="patch",
         payload=payload,
     )
@@ -286,11 +296,11 @@ def delete_connection_role_assignment(
         )
         ```
     """
+    connection_id = resolve_connection(connection)
+    if not connection_id:
+        return None
     return api_request(
-        "/connections/"
-        + resolve_connection(connection)
-        + "/roleAssignments/"
-        + user_uuid,
+        "/connections/" + connection_id + "/roleAssignments/" + user_uuid,
         method="delete",
     )
 
@@ -634,7 +644,11 @@ def bind_semantic_model_connection(
         ```
     """
     workspace_id = resolve_workspace(workspace)
+    if not workspace_id:
+        return None
     semantic_model_id = resolve_semantic_model(workspace_id, semantic_model)
+    if not semantic_model_id:
+        return None
     payload = {
         "connectionBinding": {
             "connectivityType": connectivity_type,
@@ -646,25 +660,34 @@ def bind_semantic_model_connection(
     }
     if connection is not None:
         connection_id = resolve_connection(connection)
+        if not connection_id:
+            return None
         payload["connectionBinding"]["id"] = connection_id
 
-    response = api_request(
+    result = api_request(
         endpoint=f"/workspaces/{workspace_id}/semanticModels/{semantic_model_id}/bindConnection",
         method="post",
         payload=payload,
+        return_result=True,
     )
 
-    if response is None:
-        if connectivity_type == "None":
-            logger.success(
-                f"Semantic model '{semantic_model}' in workspace '{workspace}' successfully unbinded from current connection."
-            )
-        else:
-            logger.success(
-                f"Semantic model '{semantic_model}' in workspace '{workspace}' successfully binded to connection {connection}."
-            )
-
-    return response
+    # The API answers a binding with no content: success is the status, not
+    # an empty response, which a failure gives too.
+    if not result.success:
+        logger.error(
+            f"Semantic model '{semantic_model}' in workspace '{workspace}' "
+            f"not bound: {result.error}"
+        )
+        return None
+    if connectivity_type == "None":
+        logger.success(
+            f"Semantic model '{semantic_model}' in workspace '{workspace}' successfully unbinded from current connection."
+        )
+    else:
+        logger.success(
+            f"Semantic model '{semantic_model}' in workspace '{workspace}' successfully binded to connection {connection}."
+        )
+    return None
 
 
 @df

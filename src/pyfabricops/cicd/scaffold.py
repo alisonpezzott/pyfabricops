@@ -420,13 +420,24 @@ def next_steps(
     connected = next((e for e in environments if e.git_connected), None)
     if connected is not None:
         branch = connected.branches[0] if connected.branches else "its branch"
+        token = (
+            " For GitHub it asks for a fine-grained token that can read and "
+            "write the contents of the repository, as GitHub has no API to "
+            "make one."
+            if answers.platform == "github"
+            else ""
+        )
         steps += [
-            f"The workspace of {connected.name} connected to Git, on the "
-            f"branch {branch} and the folder {SOURCE_NAME} (Workspace "
-            "settings > Git integration), and the service principal of "
-            f"{connected.name} given Git credentials on it: "
-            f"pyfabricops git-credentials, with its credentials in .env.",
+            f"Push the repository, with main and {branch}.",
+            f"Connect the workspace of {connected.name} to Git, with the "
+            f"credentials of its service principal in .env.{connected.name}: "
+            "pyfabricops git-connect. It creates the source control "
+            f"connection, connects the workspace to {branch} and the folder "
+            f"{SOURCE_NAME}, gives the service principal Git credentials, "
+            f"and commits the items of the workspace.{token}",
         ]
+    else:
+        steps += ["Push the repository."]
     steps += [
         "For each semantic model that imports data, a shareable cloud "
         "connection to its source in each environment, of which the "
@@ -725,6 +736,6 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     )
     ask.say(
         f"\nWritten. Before the first deploy (also in README.md):\n{steps}"
-        "\n\nThen: pyfabricops cicd-check, and push."
+        "\n\nThen: pyfabricops cicd-check."
     )
     return 0

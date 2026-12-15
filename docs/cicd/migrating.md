@@ -78,8 +78,7 @@ The commands stop while that folder holds a `.yml` file. To move:
 
 ## From create_support_files
 
-`pyfabricops.create_support_files()` wrote a GitHub Actions workflow and
-the files a deployment read, `branches.json` among them. It is deprecated
-since 0.14.0 and goes in 0.15.0: `pyfabricops cicd-init` writes the
-pipelines of both platforms, and `environments.yml` takes the place of
-`branches.json`.
+`pyfabricops.create_support_files()` wrote the files a deployment read,
+`branches.json` among them. Deprecated in 0.14.0, it was removed in
+0.15.0: `pyfabricops cicd-init` writes the pipelines of both platforms,
+and `environments.yml` takes the place of `branches.json`.
