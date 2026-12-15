@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The `pyfabricops` command (also `python -m pyfabricops`), for the CI/CD
+  of a repository whose `environments.yml` says where each branch
+  deploys. It runs what the scripts of pyfabricops-template did, so a
+  pipeline installs pyfabricops instead of carrying `scripts/`:
+  `deploy` (was `scripts/deploy.py`), `deploy-app`
+  (`scripts/deploy_app.py`), `resolve` (`scripts/resolve.py`),
+  `environments` (`scripts/environments.py`), `export-apps`
+  (`scripts/export_apps.py`) and `git-credentials`
+  (`scripts/setup_git_credentials.py`), each with the options it had.
+  The repository is the nearest folder, from the current one up, that
+  holds `environments.yml`, or the one `--root` names.
+- `pyfabricops.cicd`, the modules behind the command.
+- `api_request` is overloaded for type checkers: with
+  `return_result=True` it returns an `ApiResult`.
+
+### Changed
+- `pyyaml` is a dependency, for `environments.yml`.
+
+### Deprecated
+- `create_support_files()`, and the `branches.json` flow it writes, in
+  favour of `environments.yml` and the `pyfabricops` command. It warns
+  now and goes away in 0.15.0.
+
 ---
 
 ## [0.12.1] - 2026-11-15

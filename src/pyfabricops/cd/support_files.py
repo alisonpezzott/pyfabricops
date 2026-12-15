@@ -1,4 +1,5 @@
 import os
+import warnings
 
 from ..utils.utils import get_logger
 
@@ -120,7 +121,19 @@ SRC = {
 def create_support_files():
     """
     Create support files with predefined content for PyFabricOps CI/CD operations.
+
+    .. deprecated:: 0.13.0
+        The branches.json flow these files serve gives way to
+        environments.yml and the ``pyfabricops`` command; this function
+        will be removed in 0.15.0.
     """
+    warnings.warn(
+        "create_support_files is deprecated and will be removed in "
+        "pyfabricops 0.15.0: a repository now describes its environments "
+        "in environments.yml and deploys with the pyfabricops command.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     files = [
         ENV,
         BRANCHES,
