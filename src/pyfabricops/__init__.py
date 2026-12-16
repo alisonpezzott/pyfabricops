@@ -1,6 +1,6 @@
 from ._version import __version__
 from .api.api import ApiResult, api_request, set_lro_options
-from .api.auth import clear_token_cache, set_auth_provider
+from .api.auth import clear_token_cache, set_auth_provider, sign_in
 from .core.capacities import get_capacity_id, list_capacities, resolve_capacity
 from .core.connections import (
     add_connection_role_assignment,
@@ -826,6 +826,7 @@ __all__ = [
     "set_dmv_connection_string_user",
     "set_lro_options",
     "setup_logging",
+    "sign_in",
     "takeover_dataflow_gen1",
     "unassign_all_domain_workspaces",
     "unassign_domain_workspaces_by_ids",
