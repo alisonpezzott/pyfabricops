@@ -188,6 +188,25 @@ def has_commits(root: Path) -> bool:
     return git(root, "rev-parse", "--verify", "-q", "HEAD").returncode == 0
 
 
+def changed(root: Path, paths: Sequence[str]) -> list[str]:
+    """
+    The paths, among these, that are new or changed since the last commit
+    of the repository: none outside a repository with commits, or without
+    Git.
+    """
+    if not paths or shutil.which("git") is None:
+        return []
+    if not (is_repository(root) and has_commits(root)):
+        return []
+    found = git(
+        root, "status", "--porcelain", "--untracked-files=all", "--", *paths
+    )
+    if found.returncode != 0:
+        return []
+    seen = {line[3:].strip().strip('"') for line in found.stdout.splitlines()}
+    return [path for path in paths if path in seen]
+
+
 def local_branches(root: Path) -> list[str]:
     """The branches of the repository."""
     found = git(root, "branch", "--format=%(refname:short)")

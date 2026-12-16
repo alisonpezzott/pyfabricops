@@ -216,3 +216,20 @@ def test_new_without_gh_stops(tmp_path: Path) -> None:
             remote="new",
             interactive=False,
         )
+
+
+def test_changed_lists_what_is_new_or_changed_since_the_last_commit(
+    tmp_path: Path,
+) -> None:
+    assert git_setup.changed(tmp_path, ["ci.yml"]) == []  # not a repository
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "ci.yml").write_text("old\n", "utf-8")
+    assert git_setup.changed(tmp_path, ["ci.yml"]) == []  # no commit yet
+    (tmp_path / ".gitignore").write_text(".env.*\n", "utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "first")
+    (tmp_path / "ci.yml").write_text("new\n", "utf-8")
+    (tmp_path / "deploy.yml").write_text("new\n", "utf-8")
+    (tmp_path / ".env.dev").write_text("SECRET=x\n", "utf-8")
+    paths = [".gitignore", "ci.yml", "deploy.yml", ".env.dev"]
+    assert git_setup.changed(tmp_path, paths) == ["ci.yml", "deploy.yml"]

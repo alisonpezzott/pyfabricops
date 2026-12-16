@@ -373,3 +373,48 @@ def test_a_connection_that_keeps_dropping_is_told(
     assert set_up(said) is False
     assert "keeps dropping" in said[0]
     assert "cicd-init --sign-in again" in said[0]
+
+
+def test_an_environment_left_half_set_up_names_what_waits(
+    devops: DevOps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The connection drops on each read of the checks of an environment:
+    # dev is created, its checks never.
+    monkeypatch.setattr(azure_devops.time, "sleep", lambda seconds: None)
+    real = devops.request
+
+    def flaky(method: str, endpoint: str, payload: Any = None) -> ApiResult:
+        path, _, query = endpoint.partition("?")
+        if (
+            path == f"{BASE}/pipelines/checks/configurations"
+            and method == "get"
+            and "resourceId=100" in query
+        ):
+            return ApiResult(
+                False, 503, None, None, "Connection error: reset", None
+            )
+        return real(method, endpoint, payload)
+
+    monkeypatch.setattr(azure_devops, "request", flaky)
+    said: list[str] = []
+    assert set_up(said) is False
+    assert any(
+        s.startswith("Azure DevOps environment dev: not set up:")
+        and "keeps dropping" in s
+        for s in said
+    )
+    # The other environment, the pipelines and the policy go on.
+    assert "Azure DevOps environment prod: created" in "\n".join(said)
+    assert set(devops.pipelines) == {"sales-deploy", "sales-ci"}
+    waits = [s for s in said if "waits for a permission" in s]
+    assert len(waits) == 1
+    assert "fabric-dev and the environment dev" in waits[0]
+    assert "each deploy of develop" in waits[0]
+
+
+def test_tries_again_for_about_two_minutes() -> None:
+    waited = sum(
+        azure_devops.WAIT * attempt
+        for attempt in range(1, azure_devops.ATTEMPTS)
+    )
+    assert 90 <= waited <= 150

@@ -44,10 +44,19 @@ Enterprise. Without them, cicd-init says so and goes on: the environments
 of `main` still take deployments from `main` only.
 
 A connection to Azure DevOps that drops, as its IPv6 addresses do on some
-networks, is tried again, step by step. If it keeps dropping, cicd-init
-says so: run `pyfabricops cicd-init --sign-in` again, and what is done
-already is kept. A Fabric administrator still has to allow the service principal to
-use the Fabric APIs (below): no API does it.
+networks, is tried again, step by step, for about two minutes. If it keeps
+dropping, cicd-init names the step it could not finish and goes on with
+the others: run `pyfabricops cicd-init --sign-in` again, and what is done
+already is kept. Until the variable group and the environment of a branch
+are set up, each deploy of that branch waits for a permission on them.
+
+In a repository that has commits already, cicd-init commits nothing: the
+next steps list the files it wrote or updated, for you to commit and push
+(through a pull request where the branch is protected), as the pipelines
+read them from the remote.
+
+A Fabric administrator still has to allow the service principal to use
+the Fabric APIs (below): no API does it.
 
 ## In Fabric and Entra
 
@@ -192,7 +201,7 @@ pyfabricops cicd-check --plan
 
 ```text
 PASS  repository  environments.yml: valid
-PASS  repository  .github/workflows/deploy.yml: of 0.17.1
+PASS  repository  .github/workflows/deploy.yml: of 0.17.2
 PASS  repository  requirements.txt: ok
 PASS  dev         credentials: from .env.dev
 PASS  dev         tenant: matches
