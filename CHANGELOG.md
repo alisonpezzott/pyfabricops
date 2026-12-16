@@ -5,6 +5,61 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-15
+
+### Added
+- `pf.sign_in()`: signs in and returns who signed in (`tenant_id`,
+  `object_id`, `username`). Every call after runs as that account, as with
+  `set_auth_provider("oauth")`; `fresh=True` opens the browser to sign in
+  as someone else.
+- The browser sign-in is kept between runs: MSAL keeps the session
+  encrypted for the user (DPAPI on Windows, the Keychain on macOS,
+  libsecret on Linux) and `auth_record.json`, next to the token cache,
+  names the account, so the next run, such as `git-connect` after
+  `cicd-init`, opens no browser while the session lasts.
+  `clear_token_cache()` forgets it; `--another-account` on `cicd-init` and
+  `git-connect` signs in as someone else.
+- `pyfabricops cicd-init` signs you in through the browser before it asks
+  anything, and with that sign-in sets up what was left to the portal:
+  the tenant of dev and prod, from the sign-in; each workspace that does
+  not exist yet, created by you on the capacity you choose (or Pro); the
+  service principal of the pipelines, an existing one by client ID or a
+  new one you own with a secret per environment; the service principal as
+  a Contributor of each workspace; `.env.<environment>`, only when Git
+  ignores it; and, on GitHub with `gh`, the secrets each GitHub
+  environment does not have yet, a secret it has keeping its value. It
+  shows the plan and does it once you confirm, then checks that the
+  service principal reads each workspace. `--offline`
+  writes the files only; `--sign-in` sets up the environments of an
+  existing repository. `--capacity` and `--client-id`, or
+  `init.capacity` and `init.servicePrincipal` in `--answers`, answer the
+  new questions.
+- `pyfabricops git-connect --service-principal`: the former behaviour,
+  with no browser.
+
+### Changed
+- `pyfabricops git-connect` signs you in through the browser and connects
+  the workspace as you, an Admin of it: you own the connection it creates,
+  your Git credentials are set (the account shows in Source control), and
+  the service principal of `.env.<environment>` is made a user of the
+  connection and gets Git credentials of its own. The service principal
+  no longer needs to be an Admin of the workspace: Contributor is enough.
+- `pyfabricops cicd-init --answers ... --yes` signs in unless `--offline`
+  is given.
+- The browser sign-in (`set_auth_provider("oauth")`) asks once per
+  process: a token for another audience (Power BI, Graph, OneLake) no
+  longer opens the browser again.
+
+### Fixed
+- `pyfabricops git-connect --owner` makes the users owners of a connection
+  it finds too, not only of one it creates.
+- A workspace that the service principal may not connect to Git says that
+  it takes an Admin of the workspace, instead of advising Contributor.
+- `pyfabricops git-connect` without `GITHUB_TOKEN` and without a terminal
+  stops and says so, instead of waiting for ever: on Windows the null
+  device passes `isatty()` while `getpass` reads the console. The secret
+  `cicd-init` asks for has the same check.
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

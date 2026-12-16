@@ -33,7 +33,7 @@ def repository(
     answers.write_text(ANSWERS, encoding="utf-8")
     monkeypatch.chdir(folder)
     config.set_root(None)
-    init.main(["--answers", str(answers), "--yes"])
+    init.main(["--answers", str(answers), "--yes", "--offline"])
     yield folder
     config.set_root(None)
 

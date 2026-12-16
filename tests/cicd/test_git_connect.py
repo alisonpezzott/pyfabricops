@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pyfabricops.cicd import config, git_connect
+from pyfabricops.cicd import config, credentials, git_connect
 from pyfabricops.cicd.config import parse
 from pyfabricops.cicd.git_connect import (
     Repository,
@@ -19,6 +20,7 @@ from pyfabricops.cicd.git_connect import (
     token,
     wanted,
 )
+from pyfabricops.cicd.provision import Person, Principal
 
 GITHUB = Repository(
     "GitHub", {"ownerName": "contoso", "repositoryName": "sales"}
@@ -151,6 +153,34 @@ def test_no_token_outside_a_terminal_stops(
         token()
 
 
+def test_the_null_device_is_no_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On Windows the null device passes isatty() while getpass reads the
+    # console: asked there, the token would be waited for for ever.
+    asked: list[str] = []
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(
+        "getpass.getpass", lambda prompt="": asked.append(prompt) or "x"
+    )
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr("sys.stdin", null)
+        assert credentials.console() is False
+        assert credentials.read_secret("secret: ") == ""
+        with pytest.raises(SystemExit, match="no terminal to ask"):
+            token()
+    assert asked == []
+
+
+def test_a_terminal_is_asked_for_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(git_connect, "console", lambda: True)
+    monkeypatch.setattr(git_connect, "read_secret", lambda prompt: "ghp_x")
+    assert token() == "ghp_x"
+
+
 # The whole command, with Fabric and git replaced -------------------------
 
 
@@ -163,6 +193,10 @@ class Fabric:
         self.payloads: dict[str, Any] = {}
         self.connections: list[dict[str, Any]] = []
         self.required = "CommitToGit"
+        self.signed_in: list[str | None] = []
+        self.shared: list[tuple[str, str, str, str]] = []
+        # An answer of Fabric that fails, by the last part of the endpoint.
+        self.refuse: dict[str, str] = {}
 
     def call(
         self,
@@ -175,12 +209,16 @@ class Fabric:
         name = endpoint.rsplit("/", 1)[-1]
         self.calls.append((method, name))
         self.payloads[name] = payload
+        if name in self.refuse:
+            raise SystemExit(f"Fabric refused it: {self.refuse[name]}")
         if name == "connection":
             return self.connection
         if name == "connections":
             return {"id": "new-connection", "displayName": "GitHub new"}
         if name == "initializeConnection":
             return {"requiredAction": self.required, "workspaceHead": "abc"}
+        if name == "myGitCredentials" and method == "get":
+            return {"source": "ConfiguredConnection", "connectionId": "mine"}
         return {}
 
 
@@ -213,6 +251,30 @@ def fabric(
     monkeypatch.setattr(
         git_connect, "git_status", lambda workspace: (True, "all fine")
     )
+    # Signed in as a person, with the service principal of .env in the
+    # tenant; who was given a role on the connection.
+    monkeypatch.setenv("FAB_CLIENT_ID", "spn-client")
+    monkeypatch.setattr(
+        git_connect.provision,
+        "sign_in",
+        lambda tenant=None, fresh=False: (
+            fake.signed_in.append(tenant)
+            or Person("tenant", "me", "me@contoso.com")
+        ),
+    )
+    monkeypatch.setattr(
+        git_connect.provision,
+        "find_principal",
+        lambda client_id: Principal("spn", client_id, "spn-object"),
+    )
+    monkeypatch.setattr(
+        git_connect,
+        "share",
+        lambda connection, principal, kind, role: (
+            fake.shared.append((connection, principal, kind, role))
+            or f"made {role.lower()}"
+        ),
+    )
     yield fake
     config.set_root(None)
 
@@ -243,6 +305,66 @@ def test_connects_a_new_workspace_and_commits_its_items(
     out = capsys.readouterr().out
     assert "committed to develop" in out
     assert "github_pat_secret" not in out
+    # As the person signed in, the service principal made a user of the
+    # connection.
+    assert fabric.signed_in == [None]
+    assert fabric.shared == [
+        ("new-connection", "spn-object", "ServicePrincipal", "User")
+    ]
+
+
+def test_the_service_principal_gets_git_credentials_of_its_own(
+    fabric: Fabric, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = iter([(False, "GitCredentialsNotConfigured"), (True, "ok")])
+    monkeypatch.setattr(git_connect, "git_status", lambda w: next(answers))
+    assert git_connect.main([]) == 0
+    assert fabric.calls[-1] == ("patch", "myGitCredentials")
+    assert fabric.payloads["myGitCredentials"]["connectionId"] == (
+        "new-connection"
+    )
+
+
+def test_connecting_without_being_admin_says_so(fabric: Fabric) -> None:
+    fabric.refuse["connect"] = "InsufficientPrivileges: the caller ..."
+    with pytest.raises(SystemExit, match="Admin of the workspace"):
+        git_connect.main([])
+
+
+def test_another_tenant_signed_in_stops(
+    tmp_path: Path, fabric: Fabric, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "environments.yml").write_text(
+        "environments:\n  dev: { workspace: Sales-DEV, branch: develop, "
+        "gitConnected: true, tenant: 11111111-2222-3333-4444-555555555555 }\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="another tenant"):
+        git_connect.main([])
+    assert fabric.signed_in == ["11111111-2222-3333-4444-555555555555"]
+    assert fabric.calls == []
+
+
+def test_as_the_service_principal_nobody_signs_in(fabric: Fabric) -> None:
+    assert git_connect.main(["--service-principal"]) == 0
+    assert fabric.signed_in == []
+    assert fabric.shared == []
+    assert ("post", "connect") in fabric.calls
+
+
+def test_owners_are_added_to_a_connection_found(fabric: Fabric) -> None:
+    fabric.connections = [
+        {
+            "id": "old",
+            "displayName": "sales",
+            "connectionDetails": {
+                "type": "GitHubSourceControl",
+                "path": "https://github.com/contoso/sales",
+            },
+        }
+    ]
+    assert git_connect.main(["--service-principal", "--owner", "dev-1"]) == 0
+    assert fabric.shared == [("old", "dev-1", "User", "Owner")]
 
 
 def test_an_existing_connection_is_used(fabric: Fabric) -> None:
@@ -288,7 +410,14 @@ def test_a_workspace_connected_already_is_left_alone(fabric: Fabric) -> None:
         "gitProviderDetails": wanted(GITHUB, "develop"),
     }
     assert git_connect.main([]) == 0
-    assert [name for _, name in fabric.calls] == ["connection"]
+    # Your credentials work: the service principal gets their connection.
+    assert [name for _, name in fabric.calls] == [
+        "connection",
+        "myGitCredentials",
+    ]
+    assert fabric.shared == [
+        ("mine", "spn-object", "ServicePrincipal", "User")
+    ]
 
 
 def test_a_workspace_connected_already_gets_git_credentials(

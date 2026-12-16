@@ -10,9 +10,11 @@ from .env at the root of the repository (a local run).
 
 from __future__ import annotations
 
+import getpass
 import logging
 import os
 import re
+import sys
 from dataclasses import dataclass
 
 import requests
@@ -141,6 +143,41 @@ def keep_secret(secret: str) -> None:
     """Have hide() replace a secret, such as one read from .env.<env>."""
     if secret:
         _SECRETS.add(secret)
+
+
+def console() -> bool:
+    """Whether someone at a terminal can answer a question.
+
+    On Windows the null device a process gets for its input when nobody
+    can type passes isatty(), and getpass reads the console, not the
+    input: asked there, a question waits for ever. Only a real console
+    lets GetConsoleMode read its mode.
+    """
+    try:
+        if not sys.stdin.isatty():
+            return False
+    except (AttributeError, ValueError):
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        mode = ctypes.c_uint32()
+        return bool(
+            ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+        )
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def read_secret(prompt: str) -> str:
+    """A secret typed without echo, or "" when nobody can type it."""
+    if not console():
+        return ""
+    return getpass.getpass(prompt).strip()
 
 
 def mask(secret: str) -> None:

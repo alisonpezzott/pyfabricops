@@ -9,25 +9,28 @@ with pyfabricops, at the version `requirements.txt` pins.
 
 ## Quick start
 
-In an empty folder:
+In an empty folder, or a clone of an empty GitHub repository, which lets
+it set the secrets of the GitHub environments too:
 
 ```bash
 pip install pyfabricops
 pyfabricops cicd-init
 ```
 
-It asks for the CI platform, the workspace and branch of each environment
-(by default `dev` from `develop` and `prod` from `main`), which one is
-connected to Git and whether there are Fabric Apps, then writes the
-repository. It calls nothing outside the folder. Then:
+It signs you in through the browser, asks for the CI platform, the
+workspace and branch of each environment (by default `dev` from `develop`
+and `prod` from `main`), which one is connected to Git, whether there are
+Fabric Apps, the capacity of each workspace that does not exist yet and
+the service principal (blank creates one). Then it writes the repository
+and, once you confirm, creates the workspaces, the service principal and
+its access, `.env.<environment>` and the GitHub secrets (see
+[Set up by cicd-init](setup.md#set-up-by-cicd-init)); `--offline` writes
+the files only. Then:
 
-1. Do the steps it lists, which are also in the `README.md` it writes:
-   the service principal and the credentials in GitHub or Azure DevOps
+1. Do the steps it lists, which are also in the `README.md` it writes
    (see [Before the first deploy](setup.md)).
-2. Put the credentials of each environment in `.env.<environment>` (see
-   `.env.example`).
-3. `git init`, commit, create `develop` from `main`, and push both.
-4. Connect dev to Git, and check everything:
+2. Commit, create `develop` from `main`, and push both.
+3. Connect dev to Git, signed in as you, and check everything:
 
     ```bash
     pyfabricops git-connect

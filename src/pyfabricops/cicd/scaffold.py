@@ -1,12 +1,17 @@
 """Write the files of a repository that deploys with pyfabricops.
 
-``pyfabricops cicd-init`` asks a few questions (the CI platform, the
-workspace and branch of each environment, whether one is connected to Git,
-whether there are Fabric Apps) and writes ``environments.yml``, the
-pipelines and what goes with them, in an empty folder or a repository. It
-calls nothing outside the folder::
+``pyfabricops cicd-init`` first signs you in through the browser, which
+gives the tenant of the environments. Then it asks a few questions (the CI
+platform, the workspace and branch of each environment, whether one is
+connected to Git, whether there are Fabric Apps) and writes
+``environments.yml``, the pipelines and what goes with them, in an empty
+folder or a repository. With your sign-in it also sets up Fabric and
+Entra (see ``provision``): the workspaces that do not exist yet, the
+service principal and its access, ``.env.<environment>`` and the secrets
+of the CI. It shows all of it before doing anything::
 
     pyfabricops cicd-init
+    pyfabricops cicd-init --offline       # the files only, no sign-in
     pyfabricops cicd-init --answers answers.yml --yes
     pyfabricops cicd-init --dry-run
 
@@ -15,7 +20,8 @@ reads that file and rewrites the pipelines, and the pyfabricops line of
 ``requirements.txt``, for the version that runs it. That is how a
 repository moves to a newer pyfabricops. It never changes
 ``environments.yml``, nor a file it does not own once it exists, such as
-``README.md``, ``tests/`` or ``fabric-workspace/``.
+``README.md``, ``tests/`` or ``fabric-workspace/``. ``--sign-in`` sets up
+its environments in Fabric and Entra too.
 
 ``--answers`` takes the answers from a file: environments.yml as it
 should be, plus an ``init`` mapping::
@@ -23,6 +29,8 @@ should be, plus an ``init`` mapping::
     init:
       platform: github          # or azure
       apps: false               # Fabric Apps from Rayfin projects in apps/
+      capacity: F2-Sales        # of each workspace to create; none: Pro
+      servicePrincipal: new     # or the client ID of an existing one
     environments:
       dev: { workspace: Sales-DEV, branch: develop, gitConnected: true }
       prod: { workspace: Sales-PRD, branch: main }
@@ -42,6 +50,7 @@ from typing import Any
 import yaml
 
 from .._version import __version__
+from . import provision
 from .config import (
     CONFIG_NAME,
     GUID,
@@ -97,6 +106,11 @@ class Answers:
     apps: bool
     # The content of environments.yml: apps, defaults and environments.
     config: dict[str, Any] = field(default_factory=dict)
+    # For the sign-in: the capacity of each workspace to create (a name,
+    # an ID, or none) and the service principal (a client ID, or new);
+    # None: asked.
+    capacity: str | None = None
+    principal: str | None = None
 
     @property
     def environments(self) -> dict[str, dict[str, Any]]:
@@ -387,22 +401,41 @@ def readme(
 
 
 def next_steps(
-    answers: Answers, environments: Sequence[Environment]
+    answers: Answers,
+    environments: Sequence[Environment],
+    *,
+    signed_in: bool = False,
+    secrets_set: bool = False,
 ) -> list[str]:
-    """What is left to do outside the repository, step by step."""
+    """
+    What is left to do outside the repository, step by step: less once
+    the sign-in has set up the service principal (``signed_in``) and the
+    secrets of the GitHub environments (``secrets_set``).
+    """
     deployed = [e for e in environments if e.branches]
     names = ", ".join(e.name for e in deployed) or "none"
-    steps = [
-        "A service principal per tenant, a Contributor of the workspaces of "
-        "its environments, with Fabric API access allowed for service "
-        "principals in the tenant settings of Fabric.",
-    ]
-    if answers.platform == "github":
-        steps += [
-            f"A GitHub environment per environment ({names}), with the "
-            "secrets FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET of "
-            "its service principal (Settings > Environments).",
+    allowed = (
+        "Fabric API access allowed for service principals in the tenant "
+        "settings of Fabric, for it or a security group it belongs to"
+    )
+    steps = (
+        [f"For the service principal cicd-init set up: {allowed}."]
+        if signed_in
+        else [
+            "A service principal per tenant, a Contributor of the workspaces "
+            f"of its environments, with {allowed}: pyfabricops cicd-init "
+            "--sign-in creates the workspaces that do not exist yet, and "
+            "creates the service principal or takes yours and gives it "
+            "access.",
         ]
+    )
+    if answers.platform == "github":
+        if not secrets_set:
+            steps += [
+                f"A GitHub environment per environment ({names}), with the "
+                "secrets FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET "
+                "of its service principal (Settings > Environments).",
+            ]
     else:
         steps += [
             "A variable group per environment, named fabric-<environment> "
@@ -429,12 +462,14 @@ def next_steps(
         )
         steps += [
             f"Push the repository, with main and {branch}.",
-            f"Connect the workspace of {connected.name} to Git, with the "
-            f"credentials of its service principal in .env.{connected.name}: "
-            "pyfabricops git-connect. It creates the source control "
-            f"connection, connects the workspace to {branch} and the folder "
-            f"{SOURCE_NAME}, gives the service principal Git credentials, "
-            f"and commits the items of the workspace.{token}",
+            f"Connect the workspace of {connected.name} to Git: pyfabricops "
+            "git-connect. It signs you in through the browser, creates the "
+            "source control connection, which you own, connects the "
+            f"workspace to {branch} and the folder {SOURCE_NAME} as you, "
+            "gives you and the service principal of "
+            f".env.{connected.name} Git credentials, and commits the items "
+            "of the workspace. The service principal needs no more than "
+            f"Contributor.{token}",
         ]
     else:
         steps += ["Push the repository."]
@@ -523,35 +558,54 @@ def _tenant(answer: str) -> str | None:
     return None if GUID.fullmatch(answer) else "The ID of a tenant (a GUID)."
 
 
-def ask_environment(ask: Prompter, name: str, branch: str) -> dict[str, Any]:
-    """The workspace, branch and tenant of an environment."""
+def ask_environment(
+    ask: Prompter,
+    name: str,
+    branch: str,
+    tenant: str | None = None,
+    ask_tenant: bool = True,
+) -> dict[str, Any]:
+    """
+    The workspace, branch and tenant of an environment. The tenant signed
+    in to is the tenant, or the default answer with ``ask_tenant``.
+    """
     result: dict[str, Any] = {
         "workspace": ask.text(f"  Workspace of {name} (name or ID)"),
         "branch": ask.text(f"  Branch that deploys to {name}", branch),
     }
-    tenant = ask.text(
-        f"  Tenant of {name} (ID; blank: not checked)",
+    if not ask_tenant and tenant:
+        result["tenant"] = tenant
+        return result
+    hint = "the one signed in to" if tenant else "blank: not checked"
+    answer = ask.text(
+        f"  Tenant of {name} (ID; {hint})",
+        tenant,
         required=False,
         check=_tenant,
     )
-    if tenant:
-        result["tenant"] = tenant.lower()
+    if answer:
+        result["tenant"] = answer.lower()
     return result
 
 
-def ask_answers(ask: Prompter) -> Answers:
-    """The answers, asked one by one."""
+def ask_answers(ask: Prompter, tenant: str | None = None) -> Answers:
+    """
+    The answers, asked one by one. Signed in, dev and prod are of the
+    tenant signed in to; another environment may be of another one.
+    """
     platform = ask.choice("CI platform", PLATFORMS, "github")
     environments: dict[str, dict[str, Any]] = {}
     for name, branch in (("dev", "develop"), ("prod", "main")):
         ask.say(f"\nEnvironment {name}")
-        environments[name] = ask_environment(ask, name, branch)
+        environments[name] = ask_environment(
+            ask, name, branch, tenant, ask_tenant=tenant is None
+        )
     while ask.yes(
         "\nAdd an environment? (each client on the same branch is one more)",
         False,
     ):
         name = ask.text("  Name", check=_name(list(environments)))
-        environments[name] = ask_environment(ask, name, "main")
+        environments[name] = ask_environment(ask, name, "main", tenant)
     if ask.yes(
         "\nIs one of them connected to Git (Fabric Git integration)?", True
     ):
@@ -574,14 +628,22 @@ def from_answers(text: str) -> Answers:
     init = loaded.pop("init", None) or {}
     if not isinstance(init, dict):
         raise SystemExit("init of the answers is not a mapping.")
-    unknown = set(init) - {"platform", "apps"}
+    unknown = set(init) - {"platform", "apps", "capacity", "servicePrincipal"}
     if unknown:
         raise SystemExit(f"init: unknown key {', '.join(sorted(unknown))}.")
     platform = init.get("platform", "github")
     if platform not in PLATFORMS:
         raise SystemExit(f"init: platform is one of {', '.join(PLATFORMS)}.")
     apps = bool(init.get("apps", bool(loaded.get("apps"))))
-    return Answers(platform=platform, apps=apps, config=loaded)
+    capacity = init.get("capacity")
+    principal = init.get("servicePrincipal")
+    return Answers(
+        platform=platform,
+        apps=apps,
+        config=loaded,
+        capacity=None if capacity is None else str(capacity),
+        principal=None if principal is None else str(principal),
+    )
 
 
 def platform_of(root: Path) -> str | None:
@@ -680,30 +742,80 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         help="the pyfabricops line of requirements.txt. Default: %(default)s",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="show, write nothing"
+        "--dry-run",
+        action="store_true",
+        help="show, write and set up nothing (signed in, it still reads "
+        "what there is)",
     )
     parser.add_argument(
         "--yes", action="store_true", help="write without asking to confirm"
+    )
+    parser.add_argument(
+        "--capacity",
+        help="signed in: the capacity of each workspace to create, by name "
+        "or ID, or none for Pro; default: asked (init.capacity of the "
+        "answers)",
+    )
+    parser.add_argument(
+        "--client-id",
+        help="signed in: the client ID of the service principal of the "
+        "pipelines, or new to create one; default: asked "
+        "(init.servicePrincipal of the answers)",
+    )
+    online = parser.add_mutually_exclusive_group()
+    online.add_argument(
+        "--offline",
+        action="store_true",
+        help="write the files only: no sign-in, nothing set up in Fabric or "
+        "Entra",
+    )
+    online.add_argument(
+        "--sign-in",
+        action="store_true",
+        help="in a repository with environments.yml, sign in and set up its "
+        "environments in Fabric and Entra too",
+    )
+    parser.add_argument(
+        "--another-account",
+        action="store_true",
+        help="open the browser to sign in, even when a sign-in is kept from "
+        "an earlier run, such as to use another account",
     )
     args = parser.parse_args(argv)
     ask = Prompter()
     root = root_folder()
     config_text: str | None = None
-    if (root / CONFIG_NAME).is_file():
-        if args.answers:
-            parser.error(
-                f"{root / CONFIG_NAME} exists: it gives the answers, so "
-                "--answers is not taken."
-            )
+    fresh = not (root / CONFIG_NAME).is_file()
+    if not fresh and args.answers:
+        parser.error(
+            f"{root / CONFIG_NAME} exists: it gives the answers, so "
+            "--answers is not taken."
+        )
+    if fresh and args.yes and not args.answers:
+        parser.error("--yes without --answers: nothing to answer with.")
+    person: provision.Person | None = None
+    if (fresh and not args.offline) or args.sign_in:
+        ask.say(
+            "Signing in (the browser opens unless an earlier sign-in is "
+            "kept): what cicd-init sets up in Fabric and Entra is done as you."
+        )
+        person = provision.sign_in(fresh=args.another_account)
+        ask.say(
+            f"Signed in as {person.username}, tenant {person.tenant} "
+            "(--another-account to sign in as someone else).\n"
+        )
+    if not fresh:
         answers = existing(root, args.platform)
         config_text = (root / CONFIG_NAME).read_text(encoding="utf-8-sig")
         ask.say(f"Reading {CONFIG_NAME} of {root}.")
     elif args.answers:
         answers = from_answers(args.answers.read_text(encoding="utf-8"))
-    elif args.yes:
-        parser.error("--yes without --answers: nothing to answer with.")
+        if person is not None:
+            for raw in answers.environments.values():
+                if isinstance(raw, dict):
+                    raw.setdefault("tenant", person.tenant)
     else:
-        answers = ask_answers(ask)
+        answers = ask_answers(ask, person.tenant if person else None)
     for raw in answers.environments.values():
         if isinstance(raw, dict) and raw.get("gitConnected"):
             for key in NOT_CONNECTED:
@@ -711,31 +823,63 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
 
     planned = changes(answers, root, args.requirement, config_text)
     environments = parse(config_text or render(answers.config))
+    setup = (
+        provision.plan(
+            ask,
+            person,
+            root,
+            environments,
+            capacity=args.capacity or answers.capacity,
+            principal=args.client_id or answers.principal,
+            interactive=not args.yes,
+            platform=answers.platform,
+        )
+        if person is not None
+        else None
+    )
     ask.say("")
     for change in planned:
         ask.say(f"  {change.action:<7} {change.path}")
+    if setup is not None:
+        ask.say(f"\nIn Fabric and Entra, as {setup.person.username}:")
+        for line in setup.lines():
+            ask.say(line)
     legacy = [path for path in LEGACY if (root / path).exists()]
     if legacy:
         ask.say(
             "\nFrom pyfabricops-template, and replaced by the pyfabricops "
             f"command: {', '.join(legacy)}. Delete them with git rm -r."
         )
-    if all(c.action == "keep" for c in planned):
+    if all(c.action == "keep" for c in planned) and setup is None:
         ask.say("\nNothing to write.")
         return 0
     if args.dry_run:
-        ask.say("\nDry run: nothing written.")
+        ask.say("\nDry run: nothing written or set up.")
         return 0
-    if not args.yes and not ask.yes("\nWrite these files?", True):
+    question = "Write these files?" if setup is None else "Do all of this?"
+    if not args.yes and not ask.yes(f"\n{question}", True):
         ask.say("Nothing written.")
         return 1
+    # The files first: the .gitignore that keeps .env.<environment> out of
+    # Git is among them.
     write(root, planned)
+    code = provision.apply(setup, ask.say) if setup is not None else 0
     steps = "\n".join(
         f"{n}. {step}"
-        for n, step in enumerate(next_steps(answers, environments), 1)
+        for n, step in enumerate(
+            next_steps(
+                answers,
+                environments,
+                signed_in=setup is not None,
+                secrets_set=bool(
+                    setup and setup.github and setup.principal.secrets
+                ),
+            ),
+            1,
+        )
     )
     ask.say(
-        f"\nWritten. Before the first deploy (also in README.md):\n{steps}"
+        f"\nDone. Before the first deploy (also in README.md):\n{steps}"
         "\n\nThen: pyfabricops cicd-check."
     )
-    return 0
+    return code
