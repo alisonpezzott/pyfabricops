@@ -327,6 +327,7 @@ def test_signed_in_the_tenant_is_taken_and_fabric_set_up(
             "principal": "new",
             "interactive": False,
             "platform": "github",
+            "remote": None,
         }
     ]
     assert len(applied) == 1
@@ -416,3 +417,47 @@ def test_the_capacity_and_client_id_can_be_given_on_the_command_line(
     assert main(args) == 0
     assert given[0]["capacity"] == "Sales"
     assert given[0]["principal"] == "new"
+
+
+def test_pushed_and_set_up_the_next_steps_leave_them_out() -> None:
+    environments = parse(
+        "environments:\n"
+        "  dev: { workspace: D, branch: develop, gitConnected: true }\n"
+        "  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(
+        Answers("azure", False),
+        environments,
+        signed_in=True,
+        pushed=True,
+        ci_set=True,
+    )
+    assert not any(s.startswith("Push") for s in steps)
+    assert not any("variable group" in s for s in steps)
+    assert any("git-connect" in s for s in steps)
+
+
+def test_azure_needs_a_remote_on_azure_repos_to_be_set_up(
+    tmp_path: Path,
+) -> None:
+    from pyfabricops.cicd import git_setup
+    from pyfabricops.cicd.scaffold import ci_lines
+
+    environments = parse(
+        "environments:\n  prod: { workspace: P, branch: main }\n"
+    )
+    setup = provision.Plan(
+        provision.Person(TENANT, "me", "me"),
+        tmp_path,
+        [],
+        provision.Principal("spn"),
+    )
+    repository = git_setup.GitPlan(tmp_path, False, False, ["main"], [])
+    assert ci_lines("azure", setup, repository, environments) == [
+        "  skip    Azure DevOps: it takes a remote origin on Azure Repos"
+    ]
+    repository.remote = "https://dev.azure.com/contoso/Sales/_git/sales"
+    lines = "\n".join(ci_lines("azure", setup, repository, environments))
+    assert "Azure DevOps contoso/Sales/sales" in lines
+    assert "Build Validation with sales-ci on main" in lines
+    assert "spn as a member of contoso, with Basic access" in lines

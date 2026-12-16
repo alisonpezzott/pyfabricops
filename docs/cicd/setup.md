@@ -17,7 +17,11 @@ take the portal, Entra ID and the settings of the CI platform:
 | **The service principal** of the pipelines | An existing one, by its client ID (with its secret, asked without echo, or read from `.env.<environment>`), or, left blank, a new application named `pyfabricops-<repository folder>`, which you own, with a secret per environment. A tenant that does not let users register applications refuses it: give an existing one. |
 | **Its access** | A Contributor of each workspace, which is all it needs: `pyfabricops git-connect` connects dev to Git as you. One with a role already keeps it. |
 | **`.env.<environment>`** | Written with its credentials when missing, and only when Git ignores it. |
-| **The secrets of the CI** | On GitHub, with `gh` signed in and the remote `origin` on GitHub: each GitHub environment, created when missing, gets those of `FAB_TENANT_ID`, `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET` it does not have yet, sent through stdin; a secret it has keeps its value, and an environment that exists keeps its protection rules. On Azure DevOps, the variable groups stay yours to make. |
+| **The Git repository** | `git init` on `main` when the folder is not a repository; the first commit, only while the repository has none, and only of the files cicd-init writes (any other file is listed and left out, so that no data of a client lands in it by mistake); each branch `environments.yml` names, such as `develop`, created from `main`; and the remote `origin`, from the URL it asks for when there is none (`--remote`). The repository on GitHub or Azure Repos must exist already, empty or not. |
+| **The push** | Of `main`, then of the other branches, those `origin` does not have yet. Git signs in through its credential manager; a push refused is told, with the command to run, and the rest goes on. |
+| **The secrets of the CI** | On GitHub, with `gh` signed in and `origin` on GitHub: each GitHub environment, created when missing, gets those of `FAB_TENANT_ID`, `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET` it does not have yet, sent through stdin; a secret it has keeps its value. On Azure DevOps, a variable group `fabric-<environment>` per environment, with `FAB-CLIENT-SECRET` as a secret; one that exists keeps its values. |
+| **The service principal in Azure DevOps** | A member of the organization, with Basic access (a license of the organization), and a Contributor of the project: the source control connection of Fabric reaches the repository with its credentials. One that is a member already keeps its access level, and is made a Contributor only when it is not one. Adding a member takes a Project Collection Administrator: when refused, cicd-init says so and goes on. |
+| **The protection of the CI** | On GitHub, you as the required reviewer of each environment `main` deploys to, and branch protection on `main` (a pull request and the `check` of the CI). On Azure DevOps, an environment per environment, with an *Exclusive Lock* and, on those of `main`, your *Approval*; the pipelines of `azure-pipelines/deploy.yml` and `ci.yml`, the deploy one allowed to use the variable groups and the environments; and *Build Validation* with the CI on `main`. A rule already there is kept. |
 | **A check** | The service principal signs in with each secret and reads each workspace. A new secret or role can take a few minutes. |
 
 The sign-in is kept between runs, encrypted for you: `git-connect`, or
@@ -28,7 +32,13 @@ someone else.
 Run it again with `--sign-in` in the repository: what is done stays as it
 is, so it creates a workspace added to `environments.yml` since.
 `--offline` writes the files only, and leaves all of the steps below to
-you. A Fabric administrator still has to allow the service principal to
+you.
+
+The branch of the workspace connected to Git, `develop` by default, gets
+no pull request rule nor Build Validation: Fabric commits to it directly,
+and a policy would refuse those commits. Branch protection and required
+reviewers are refused by GitHub on a private repository of the Free plan:
+cicd-init says so and goes on. A Fabric administrator still has to allow the service principal to
 use the Fabric APIs (below): no API does it.
 
 ## In Fabric and Entra
@@ -58,6 +68,9 @@ use the Fabric APIs (below): no API does it.
   [Fabric Apps](fabric-apps.md#tenant-settings).
 
 ## On the CI platform
+
+What `cicd-init` does not set up, such as when it ran `--offline`, without
+`gh`, or with no `origin`, is left to do here.
 
 === "GitHub Actions"
 
@@ -91,8 +104,8 @@ use the Fabric APIs (below): no API does it.
 
 ## Connect dev to Git
 
-Only with an environment connected to Git. Push the repository first,
-with `main` and `develop`, then, with the credentials of the service
+Only with an environment connected to Git. The repository must be pushed
+first, with `main` and `develop`, which `cicd-init` does; then, with the credentials of the service
 principal of dev in `.env.dev`:
 
 ```bash
@@ -110,7 +123,8 @@ Git credentials of its own, which takes no more than Contributor.
    you own:
     - **Azure DevOps:** with the credentials of the service principal,
       which must be a user of the organization with access to the
-      repository. When its secret changes, update the connection too.
+      repository, as `cicd-init` makes it. When its secret changes,
+      update the connection too.
     - **GitHub:** with a fine-grained token that can read and write the
       contents of the repository (GitHub > Settings > Developer settings >
       Fine-grained tokens), as GitHub has no API to make one. It takes
@@ -170,7 +184,7 @@ pyfabricops cicd-check --plan
 
 ```text
 PASS  repository  environments.yml: valid
-PASS  repository  .github/workflows/deploy.yml: of 0.16.0
+PASS  repository  .github/workflows/deploy.yml: of 0.17.0
 PASS  repository  requirements.txt: ok
 PASS  dev         credentials: from .env.dev
 PASS  dev         tenant: matches
