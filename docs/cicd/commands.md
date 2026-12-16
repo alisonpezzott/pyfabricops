@@ -61,7 +61,7 @@ pyfabricops cicd-init --answers answers.yml --yes # no question
 | `--sign-in` | In a repository that has `environments.yml`, signs in and sets up its environments too. |
 | `--capacity` | Signed in: the capacity of each workspace to create, by name or ID, or `none` for Pro, instead of asking. |
 | `--client-id` | Signed in: the client ID of the service principal of the pipelines, or `new` to create one, instead of asking. |
-| `--remote` | Signed in: the URL of the repository to add as `origin` and push to, when the repository has none, instead of asking. |
+| `--remote` | Signed in: the URL of the repository to add as `origin` and push to, when the repository has none, instead of asking; on GitHub, `new` creates `<your login>/<folder>`, private, with `gh`. |
 | `--platform` | `github` or `azure`: the platform of an existing repository, when its pipelines do not tell it. |
 | `--requirement` | The pyfabricops line of `requirements.txt`. Default: `pyfabricops==` the installed version. |
 | `--dry-run` | Shows what it would write and set up, and does nothing. Signed in, it still reads the workspaces and capacities. |

@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1] - 2026-12-16
+
+### Fixed
+- `cicd-init` on Azure DevOps: a dropped connection no longer stops the
+  whole setup. Each step (the service principal as a member, variable
+  groups, environments, pipelines, permissions, Build Validation) is tried
+  again when the connection drops or Azure DevOps answers 502, 503 or
+  504. Each step looks for what exists first, so trying again never makes
+  a duplicate. Seen on networks where the IPv6 addresses of
+  `dev.azure.com` reset connections.
+- An Azure Repos URL without the project, such as
+  `https://dev.azure.com/<org>/_git/<repo>`, is taken, with the project of
+  the name of the repository. Azure DevOps shows that URL for a repository
+  of the name of its project. Applies to `cicd-init` and `git-connect`.
+- On GitHub, the environments of `main` only take deployments from `main`,
+  even when GitHub refuses required reviewers. On a private repository,
+  required reviewers take GitHub Enterprise, and the message now says so.
+  It no longer blames the Free plan.
+
+### Changed
+- The branch protection `cicd-init` sets on `main` applies to
+  administrators too, so that a merge waits for the `check` of the CI.
+
+### Added
+- `--remote new` (or the answer `new`, or `init.remote: new`) creates the
+  GitHub repository, private, as `<your login>/<folder>`, with `gh`.
+
 ## [0.17.0] - 2026-12-16
 
 ### Added
@@ -1255,7 +1282,8 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.14.0...v0.15.0

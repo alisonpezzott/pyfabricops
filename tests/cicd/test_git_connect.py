@@ -69,6 +69,25 @@ def test_an_azure_devops_remote(url: str) -> None:
     assert parse_remote(url) == AZURE
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://dev.azure.com/contoso/_git/sales",
+        "https://contoso@dev.azure.com/contoso/_git/sales",
+        "https://contoso.visualstudio.com/_git/sales",
+    ],
+)
+def test_a_repository_of_the_name_of_its_project(url: str) -> None:
+    """Azure DevOps leaves the project out of the URL of such a one."""
+    repository = parse_remote(url)
+    assert repository.details == {
+        "organizationName": "contoso",
+        "projectName": "sales",
+        "repositoryName": "sales",
+    }
+    assert repository.url == "https://dev.azure.com/contoso/sales/_git/sales"
+
+
 def test_another_remote_stops() -> None:
     with pytest.raises(SystemExit, match="GitHub or Azure DevOps"):
         parse_remote("https://gitlab.com/contoso/sales")

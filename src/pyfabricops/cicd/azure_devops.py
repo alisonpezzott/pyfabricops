@@ -25,6 +25,7 @@ missing.
 
 from __future__ import annotations
 
+import time
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -59,8 +60,43 @@ PIPELINES = {
 }
 
 
+# How many times a step is tried when the connection drops, and the wait
+# before each new try, in seconds, times its number.
+ATTEMPTS = 5
+WAIT = 3.0
+# What Azure DevOps answers when the connection dropped or it is busy.
+DROPPED = (502, 503, 504)
+AGAIN = (
+    "the connection to Azure DevOps keeps dropping (on some networks its "
+    "IPv6 addresses do): run pyfabricops cicd-init --sign-in again, what "
+    "is done already is kept"
+)
+
+
 class Refused(Exception):
-    """A call Azure DevOps refused."""
+    """A call Azure DevOps refused, or that never reached it."""
+
+    def __init__(self, message: str, dropped: bool = False) -> None:
+        super().__init__(AGAIN if dropped else message)
+        # The connection dropped: the call may succeed once tried again.
+        self.dropped = dropped
+
+
+def patiently[T](step: Callable[[], T]) -> T:
+    """
+    Run a step, and again when the connection drops. Each step looks for
+    what exists before it creates it, so a step tried again after a write
+    that went through only finds it.
+    """
+    attempt = 1
+    while True:
+        try:
+            return step()
+        except Refused as error:
+            if not error.dropped or attempt >= ATTEMPTS:
+                raise
+        time.sleep(WAIT * attempt)
+        attempt += 1
 
 
 @dataclass(frozen=True)
@@ -166,7 +202,7 @@ def call(
     # 203: the page to sign in, which Azure DevOps answers to a token it
     # does not take.
     if not result.success or result.status_code == 203:
-        raise Refused(reason(result))
+        raise Refused(reason(result), dropped=result.status_code in DROPPED)
     return result.data or {}
 
 
@@ -507,14 +543,14 @@ def set_up(
     there, False when something is left to do, which it says.
     """
     try:
-        c = context(project)
+        c = patiently(lambda: context(project))
     except Refused as e:
         say(f"Azure DevOps {project.label}: nothing set up: {e}.")
         return False
     complete = True
     if principal_id:
         try:
-            said = member(c, principal_id)
+            said = patiently(lambda: member(c, principal_id))
         except Refused as error:
             complete = False
             said = (
@@ -540,13 +576,17 @@ def set_up(
             else None
         )
         try:
-            group_id, said = variable_group(c, e.name, variables)
+            group_id, said = patiently(
+                lambda: variable_group(c, e.name, variables)
+            )
             say(f"Azure DevOps variable group fabric-{e.name}: {said}.")
             if group_id is None:
                 complete = False
             else:
                 groups[e.name] = group_id
-            targets[e.name], said = environment(c, e.name, e.name in approved)
+            targets[e.name], said = patiently(
+                lambda: environment(c, e.name, e.name in approved)
+            )
             say(f"Azure DevOps environment {e.name}: {said}.")
         except Refused as error:
             complete = False
@@ -554,7 +594,7 @@ def set_up(
     ids: dict[str, int] = {}
     for suffix, path in PIPELINES.items():
         try:
-            pipeline_id, said = pipeline(c, suffix, path)
+            pipeline_id, said = patiently(lambda: pipeline(c, suffix, path))
         except Refused as error:
             pipeline_id, said = None, f"{suffix} not created: {error}"
         say(f"Azure DevOps pipeline {said}.")
@@ -565,9 +605,17 @@ def set_up(
     if "deploy" in ids:
         try:
             for group_id in groups.values():
-                authorize(c, ids["deploy"], "variablegroup", group_id)
+                patiently(
+                    lambda: authorize(
+                        c, ids["deploy"], "variablegroup", group_id
+                    )
+                )
             for target_id in targets.values():
-                authorize(c, ids["deploy"], "environment", target_id)
+                patiently(
+                    lambda: authorize(
+                        c, ids["deploy"], "environment", target_id
+                    )
+                )
             say(
                 "Azure DevOps: the deploy pipeline may use the variable "
                 "groups and the environments."
@@ -578,7 +626,9 @@ def set_up(
     if "ci" in ids:
         for branch in protected_branches(environments):
             try:
-                said = build_validation(c, ids["ci"], branch)
+                said = patiently(
+                    lambda: build_validation(c, ids["ci"], branch)
+                )
             except Refused as error:
                 complete, said = False, f"not created: {error}"
             say(f"Azure DevOps Build Validation on {branch}: {hide(said)}.")

@@ -25,6 +25,12 @@ AZURE = "https://dev.azure.com/contoso/Sales/_git/sales"
 
 
 @pytest.fixture(autouse=True)
+def no_gh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """gh is not signed in, unless a test says otherwise."""
+    monkeypatch.setattr(git_setup, "github_login", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """Commits work with no Git identity configured."""
     for kind in ("AUTHOR", "COMMITTER"):
@@ -170,3 +176,43 @@ def test_a_push_refused_is_told_and_the_rest_goes_on(tmp_path: Path) -> None:
     assert git_setup.push(plan, said.append) is False
     assert "origin cannot be read" in said[0]
     assert "git push -u origin main" in said[0]
+
+
+def test_new_creates_the_repository_on_github_with_gh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git_setup, "github_login", lambda: "someone")
+    root = tmp_path / "Sales BI"
+    root.mkdir()
+    ask = Replies("new")
+    plan = git_setup.plan(ask, root, ENVIRONMENTS, platform="github")
+    assert any("new creates someone/Sales-BI" in s for s in ask.said)
+    assert plan.create_repository == "someone/Sales-BI"
+    assert plan.remote == "https://github.com/someone/Sales-BI"
+    assert "create  the private repository someone/Sales-BI on GitHub" in (
+        "\n".join(plan.lines())
+    )
+    ran: list[tuple[str, ...]] = []
+
+    def run(*args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        ran.append(args[1:])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(git_setup.provision, "run", run)
+    (root / "environments.yml").write_text("environments: {}\n", "utf-8")
+    said: list[str] = []
+    assert git_setup.prepare(plan, ["environments.yml"], said.append)
+    assert ran == [("repo", "create", "someone/Sales-BI", "--private")]
+    assert git(root, "remote", "get-url", "origin").strip() == plan.remote
+
+
+def test_new_without_gh_stops(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="gh, installed and signed in"):
+        git_setup.plan(
+            Replies(),
+            tmp_path,
+            ENVIRONMENTS,
+            platform="github",
+            remote="new",
+            interactive=False,
+        )
