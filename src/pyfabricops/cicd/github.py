@@ -2,15 +2,18 @@
 What ``pyfabricops cicd-init`` protects on GitHub with ``gh``, beside the
 environments and secrets ``provision`` sets:
 
-- **required reviewers**, you, on each environment main deploys to, so
-  that its deployment waits for your approval;
+- on each environment main deploys to, **only its own branches deploy to
+  it**, and **you are its required reviewer**, so that its deployment
+  waits for your approval. On a private repository GitHub takes required
+  reviewers only with GitHub Enterprise: without it, only the branch rule
+  is set, and cicd-init says so;
 - **branch protection** on each branch that deploys, other than the one of
   the workspace connected to Git: a pull request and the ``check`` of the
-  CI before a merge. Fabric commits to that branch directly, so it takes
-  no pull request.
+  CI before a merge, for administrators too. Fabric commits to that branch
+  directly, so it takes no pull request.
 
-A rule already there is kept as it is. GitHub refuses both on a private
-repository of the Free plan: cicd-init says so and goes on.
+A rule already there is kept as it is. GitHub refuses branch protection
+on a private repository of the Free plan: cicd-init says so and goes on.
 """
 
 from __future__ import annotations
@@ -26,9 +29,16 @@ from .git_setup import production, protected_branches
 
 # The job of the CI workflow a pull request waits for.
 CHECK = "check"
+# Only the branches given deploy to an environment.
+OWN_BRANCHES = {
+    "deployment_branch_policy": {
+        "protected_branches": False,
+        "custom_branch_policies": True,
+    }
+}
 BRANCH_PROTECTION = {
     "required_status_checks": {"strict": False, "contexts": [CHECK]},
-    "enforce_admins": False,
+    "enforce_admins": True,
     "required_pull_request_reviews": {"required_approving_review_count": 0},
     "restrictions": None,
 }
@@ -56,15 +66,15 @@ def lines(repository: str, environments: Sequence[Environment]) -> list[str]:
     if reviewed:
         result.append(
             f"  protect GitHub environments {', '.join(reviewed)} of "
-            f"{repository}: you as a required reviewer, unless they have a "
-            "rule already"
+            f"{repository}: only their branches deploy to them, with you as "
+            "a required reviewer, unless they have a rule already"
         )
     branches = protected_branches(environments)
     if branches:
         result.append(
             f"  protect branches {', '.join(branches)} of {repository}: a "
-            f"pull request and the {CHECK} of the CI, unless protected "
-            "already"
+            f"pull request and the {CHECK} of the CI, for administrators "
+            "too, unless protected already"
         )
     return result
 
@@ -77,20 +87,60 @@ def me() -> str | None:
     return out.strip() or None
 
 
-def review_environment(
-    repository: str, environment: str, reviewer: str
+def protect_environment(
+    repository: str, environment: Environment, reviewer: str | None
 ) -> str:
-    """Make you the required reviewer of an environment with no rule."""
-    endpoint = f"repos/{repository}/environments/{environment}"
+    """
+    Let only the branches of an environment with no rule deploy to it,
+    and make you its required reviewer when GitHub allows it.
+    """
+    endpoint = f"repos/{repository}/environments/{environment.name}"
     code, out, _ = gh("api", endpoint)
-    if code == 0 and json.loads(out or "{}").get("protection_rules"):
-        return "kept, as it has a protection rule already"
-    body = {"reviewers": [{"type": "User", "id": int(reviewer)}]}
-    code, _, err = gh("api", "-X", "PUT", endpoint, "--input", "-", body=body)
+    if code == 0:
+        found = json.loads(out or "{}")
+        if found.get("protection_rules") or found.get(
+            "deployment_branch_policy"
+        ):
+            return "kept, as it has a protection rule already"
+    refused = "gh does not tell who you are"
+    reviewed = False
+    if reviewer:
+        body = OWN_BRANCHES | {
+            "reviewers": [{"type": "User", "id": int(reviewer)}]
+        }
+        code, _, err = gh(
+            "api", "-X", "PUT", endpoint, "--input", "-", body=body
+        )
+        reviewed = code == 0
+        if not reviewed:
+            refused = why(err)
+    if not reviewed:
+        code, _, err = gh(
+            "api", "-X", "PUT", endpoint, "--input", "-", body=OWN_BRANCHES
+        )
+        if code != 0:
+            return f"not protected: {why(err)}"
+    branches = ", ".join(environment.branches)
+    for branch in environment.branches:
+        code, _, err = gh(
+            "api",
+            "-X",
+            "POST",
+            f"{endpoint}/deployment-branch-policies",
+            "--input",
+            "-",
+            body={"name": branch, "type": "branch"},
+        )
+        if code != 0 and "already exists" not in err.lower():
+            return f"not protected: {why(err)}"
+    if reviewed:
+        return (
+            f"only {branches} deploys to it, and you are its required reviewer"
+        )
     return (
-        "you are its required reviewer"
-        if code == 0
-        else f"not set: {why(err)}"
+        f"only {branches} deploys to it; you are not its required reviewer, "
+        "as GitHub refused it: on a private repository required reviewers "
+        f"take GitHub Enterprise ({refused})"
     )
 
 
@@ -107,7 +157,10 @@ def protect_branch(repository: str, branch: str) -> str:
     )
     if code != 0:
         return f"not protected: {why(err)}"
-    return f"a pull request and the {CHECK} of the CI before a merge"
+    return (
+        f"a pull request and the {CHECK} of the CI before a merge, for "
+        "administrators too"
+    )
 
 
 def protect(
@@ -120,11 +173,7 @@ def protect(
     reviewed = production(environments)
     reviewer = me() if reviewed else None
     for environment in reviewed:
-        said = (
-            review_environment(repository, environment.name, reviewer)
-            if reviewer
-            else "not set: gh does not tell who you are"
-        )
+        said = protect_environment(repository, environment, reviewer)
         say(f"GitHub environment {environment.name}: {said}.")
     for branch in protected_branches(environments):
         said = (

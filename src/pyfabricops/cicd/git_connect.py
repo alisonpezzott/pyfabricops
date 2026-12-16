@@ -98,6 +98,18 @@ _AZURE = (
         r"(?P<repository>[^/]+?)/?$",
         re.IGNORECASE,
     ),
+    # A repository of the name of its project: Azure DevOps leaves the
+    # project out of its URL.
+    re.compile(
+        r"^https://(?:[^@/]+@)?dev\.azure\.com/(?P<organization>[^/]+)/"
+        r"_git/(?P<repository>[^/]+?)/?$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^https://(?P<organization>[^./]+)\.visualstudio\.com/"
+        r"(?:DefaultCollection/)?_git/(?P<repository>[^/]+?)/?$",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -147,7 +159,9 @@ def parse_remote(url: str) -> Repository:
                 "AzureDevOps",
                 {
                     "organizationName": found["organization"],
-                    "projectName": urllib.parse.unquote(found["project"]),
+                    "projectName": urllib.parse.unquote(
+                        found.groupdict().get("project") or found["repository"]
+                    ),
                     "repositoryName": found["repository"],
                 },
             )

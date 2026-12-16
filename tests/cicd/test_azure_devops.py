@@ -333,3 +333,43 @@ def test_a_principal_the_organization_refuses_is_told(devops: DevOps) -> None:
     assert "Project Collection Administrator" in said[0]
     # The rest goes on.
     assert "sales-deploy" in devops.pipelines
+
+
+def test_a_step_is_tried_again_when_the_connection_drops(
+    devops: DevOps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(azure_devops.time, "sleep", lambda seconds: None)
+    dropped = ApiResult(
+        False, 503, None, None, "Connection error: reset by peer", None
+    )
+    real = devops.request
+    drops = {"/contoso/_apis/connectionData": 2, f"{BASE}/pipelines": 1}
+
+    def flaky(method: str, endpoint: str, payload: Any = None) -> ApiResult:
+        path = endpoint.partition("?")[0]
+        if drops.get(path):
+            drops[path] -= 1
+            return dropped
+        return real(method, endpoint, payload)
+
+    monkeypatch.setattr(azure_devops, "request", flaky)
+    said: list[str] = []
+    assert set_up(said) is True
+    assert set(devops.pipelines) == {"sales-deploy", "sales-ci"}
+
+
+def test_a_connection_that_keeps_dropping_is_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(azure_devops.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        azure_devops,
+        "request",
+        lambda *args, **kwargs: ApiResult(
+            False, 503, None, None, "Connection error: reset", None
+        ),
+    )
+    said: list[str] = []
+    assert set_up(said) is False
+    assert "keeps dropping" in said[0]
+    assert "cicd-init --sign-in again" in said[0]

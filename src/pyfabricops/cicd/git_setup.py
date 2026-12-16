@@ -8,7 +8,8 @@ platform and ``pyfabricops git-connect`` find the repository pushed:
   client lands in a commit by mistake;
 - each branch environments.yml names, such as ``develop``, created from
   ``main`` when missing;
-- the remote ``origin``, when missing, from the URL you give;
+- the remote ``origin``, when missing, from the URL you give; on GitHub,
+  ``new`` creates the repository, private, with ``gh``;
 - the push of those branches, those origin does not have yet.
 
 Run again, what is done already is left as it is.
@@ -17,11 +18,14 @@ Run again, what is done already is left as it is.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import provision
 from .config import Environment
 from .credentials import hide
 from .git_connect import Repository, parse_remote
@@ -33,6 +37,8 @@ COMMIT_MESSAGE = "chore: set up CI/CD with pyfabricops cicd-init"
 # The provider each CI platform needs the repository on.
 PROVIDERS = {"github": "GitHub", "azure": "AzureDevOps"}
 WHERE = {"github": "GitHub", "azure": "Azure Repos"}
+# The answer that creates the repository on GitHub.
+NEW = "new"
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -119,6 +125,8 @@ class GitPlan:
     # The URL of origin, and whether to add it; None: no remote yet.
     remote: str | None = None
     add_remote: bool = False
+    # owner/name of the repository to create on GitHub with gh first.
+    create_repository: str | None = None
     # What went right after apply: the branches origin has.
     pushed: list[str] = field(default_factory=list)
 
@@ -144,6 +152,11 @@ class GitPlan:
                 "  skip    the remote origin and the push: no URL given"
             )
             return lines
+        if self.create_repository:
+            lines.append(
+                f"  create  the private repository {self.create_repository} "
+                "on GitHub, with gh"
+            )
         verb = "add    " if self.add_remote else "keep   "
         lines.append(f"  {verb} remote origin {clean(self.remote)}")
         if self.branches:
@@ -181,20 +194,46 @@ def local_branches(root: Path) -> list[str]:
     return found.stdout.split() if found.returncode == 0 else []
 
 
-def ask_remote(ask: Asker, platform: str) -> str | None:
-    """The URL of the repository to push to, asked; None when blank."""
+def github_login() -> str | None:
+    """Your GitHub login, when gh is installed and signed in."""
+    gh = shutil.which("gh")
+    if gh is None:
+        return None
+    found = provision.run(gh, "api", "user", "--jq", ".login")
+    if found.returncode != 0:
+        return None
+    return found.stdout.strip() or None
+
+
+def new_repository(login: str, root: Path) -> str:
+    """owner/name of the repository to create: the folder, as GitHub names."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", root.name).strip("-.")
+    return f"{login}/{name or 'repository'}"
+
+
+def ask_remote(
+    ask: Asker, platform: str, new: str | None = None
+) -> str | None:
+    """
+    The URL of the repository to push to, asked; None when blank. With
+    ``new``, the owner/name gh can create, the answer new creates it.
+    """
     where = WHERE[platform]
     ask.say(
         f"\nThe repository has no remote origin. The repository on {where} "
-        "must exist already, empty or not."
+        "must exist already, empty or not"
+        + (f", or {NEW} creates {new}, private, with gh." if new else ".")
     )
 
     def check(answer: str) -> str | None:
+        if new and answer.strip().lower() == NEW:
+            return None
         found = repository_of(answer, platform)
         return found if isinstance(found, str) else None
 
+    hint = f"{NEW}: create {new}; " if new else ""
     answer = ask.text(
-        f"URL of the repository on {where} (blank: none yet)",
+        f"URL of the repository on {where} ({hint}blank: none yet)",
         required=False,
         check=check,
     )
@@ -223,12 +262,29 @@ def plan(
         b for b in branches if b != BASE and b not in have and base_there
     ]
     found = origin(root) if repository else None
+    login = (
+        github_login()
+        if found is None and platform == "github" and (interactive or remote)
+        else None
+    )
+    new = new_repository(login, root) if login else None
     if found is None and remote:
-        problem = repository_of(remote, platform)
-        if isinstance(problem, str):
-            raise SystemExit(f"--remote {clean(remote)}: {problem}")
+        if remote.lower() == NEW:
+            if new is None:
+                raise SystemExit(
+                    f"--remote {NEW} takes gh, installed and signed in "
+                    "(gh auth login), and the GitHub platform."
+                )
+        else:
+            problem = repository_of(remote, platform)
+            if isinstance(problem, str):
+                raise SystemExit(f"--remote {clean(remote)}: {problem}")
     elif found is None and interactive:
-        remote = ask_remote(ask, platform)
+        remote = ask_remote(ask, platform, new)
+    create_repository = None
+    if found is None and remote and remote.lower() == NEW:
+        create_repository = new
+        remote = f"https://github.com/{new}"
     return GitPlan(
         root=root,
         initialize=not repository,
@@ -237,6 +293,7 @@ def plan(
         create=create,
         remote=found or remote,
         add_remote=found is None and bool(remote),
+        create_repository=create_repository,
     )
 
 
@@ -292,6 +349,26 @@ def prepare(
             say(f"Git: branch {branch} not created: {made.stderr.strip()}")
             return False
         say(f"Git: branch {branch} created, from {BASE}.")
+    if plan.create_repository:
+        made = provision.run(
+            shutil.which("gh") or "gh",
+            "repo",
+            "create",
+            plan.create_repository,
+            "--private",
+        )
+        if made.returncode == 0:
+            say(
+                f"GitHub: repository {plan.create_repository} created, private."
+            )
+        elif "already exists" in made.stderr.lower():
+            say(f"GitHub: repository {plan.create_repository} exists, kept.")
+        else:
+            say(
+                f"GitHub: repository {plan.create_repository} not created: "
+                f"{hide(made.stderr.strip())}"
+            )
+            return False
     if plan.add_remote and plan.remote:
         added = git(root, "remote", "add", "origin", plan.remote)
         if added.returncode != 0:
