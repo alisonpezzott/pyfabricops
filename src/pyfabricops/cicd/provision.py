@@ -21,7 +21,6 @@ one with ``pyfabricops cicd-init --sign-in`` from its repository.
 
 from __future__ import annotations
 
-import getpass
 import json
 import shutil
 import subprocess
@@ -37,7 +36,13 @@ from dotenv import dotenv_values
 import pyfabricops as pf
 
 from .config import GUID, Environment
-from .credentials import FABRIC_SCOPE, TOKEN_URL, hide, keep_secret
+from .credentials import (
+    FABRIC_SCOPE,
+    TOKEN_URL,
+    hide,
+    keep_secret,
+    read_secret,
+)
 
 # The role of the service principal in each workspace: enough to deploy,
 # to update the workspace connected to Git and to commit from it.
@@ -588,7 +593,7 @@ def ask_principal(
     default_name: str,
     known: Mapping[str, str],
     environments: Sequence[str],
-    read_secret: Callable[[str], str] = getpass.getpass,
+    read_secret: Callable[[str], str] = read_secret,
 ) -> Principal:
     """The service principal: found by client ID, or one to create."""
     while True:

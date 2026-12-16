@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pyfabricops.cicd import config, git_connect
+from pyfabricops.cicd import config, credentials, git_connect
 from pyfabricops.cicd.config import parse
 from pyfabricops.cicd.git_connect import (
     Repository,
@@ -150,6 +151,34 @@ def test_no_token_outside_a_terminal_stops(
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     with pytest.raises(SystemExit, match="No GITHUB_TOKEN"):
         token()
+
+
+def test_the_null_device_is_no_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On Windows the null device passes isatty() while getpass reads the
+    # console: asked there, the token would be waited for for ever.
+    asked: list[str] = []
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(
+        "getpass.getpass", lambda prompt="": asked.append(prompt) or "x"
+    )
+    with open(os.devnull, encoding="utf-8") as null:
+        monkeypatch.setattr("sys.stdin", null)
+        assert credentials.console() is False
+        assert credentials.read_secret("secret: ") == ""
+        with pytest.raises(SystemExit, match="no terminal to ask"):
+            token()
+    assert asked == []
+
+
+def test_a_terminal_is_asked_for_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(git_connect, "console", lambda: True)
+    monkeypatch.setattr(git_connect, "read_secret", lambda prompt: "ghp_x")
+    assert token() == "ghp_x"
 
 
 # The whole command, with Fabric and git replaced -------------------------

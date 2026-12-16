@@ -45,11 +45,9 @@ connection it creates.
 from __future__ import annotations
 
 import argparse
-import getpass
 import os
 import re
 import subprocess
-import sys
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -59,7 +57,13 @@ import pyfabricops as pf
 
 from . import provision
 from .config import SOURCE_NAME, Environment, root
-from .credentials import check_tenant, keep_secret, load_credentials
+from .credentials import (
+    check_tenant,
+    console,
+    keep_secret,
+    load_credentials,
+    read_secret,
+)
 from .git_credentials import (
     choose,
     explain,
@@ -226,17 +230,17 @@ def call(
 def token() -> str:
     """A GitHub token: GITHUB_TOKEN, or asked for without echo."""
     value = os.environ.get(TOKEN, "").strip()
-    if not value and sys.stdin.isatty():
+    if not value and console():
         print(
             "Fabric reaches GitHub with a fine-grained token that can read "
             "and write the contents of the repository (GitHub > Settings > "
             "Developer settings > Fine-grained tokens)."
         )
-        value = getpass.getpass(f"{TOKEN} (not shown): ").strip()
+        value = read_secret(f"{TOKEN} (not shown): ")
     if not value:
         raise SystemExit(
-            f"No {TOKEN}: set it in the environment or in .env, or run this "
-            "in a terminal to be asked for it."
+            f"No {TOKEN}, and no terminal to ask for it: run this in a "
+            f"terminal, or set {TOKEN} in the environment or in .env."
         )
     keep_secret(value)
     return value

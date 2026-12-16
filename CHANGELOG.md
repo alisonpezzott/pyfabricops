@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it finds too, not only of one it creates.
 - A workspace that the service principal may not connect to Git says that
   it takes an Admin of the workspace, instead of advising Contributor.
+- `pyfabricops git-connect` without `GITHUB_TOKEN` and without a terminal
+  stops and says so, instead of waiting for ever: on Windows the null
+  device passes `isatty()` while `getpass` reads the console. The secret
+  `cicd-init` asks for has the same check.
 
 ## [0.15.0] - 2026-12-15
 
