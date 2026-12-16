@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import json
@@ -30,7 +31,7 @@ from .scopes import (
 logger = get_logger(__name__)
 
 # Define what should be publicly exported from this module
-__all__ = ["set_auth_provider", "clear_token_cache"]
+__all__ = ["set_auth_provider", "sign_in", "clear_token_cache"]
 
 # What a token is for: the Fabric, Power BI or Graph API, or OneLake.
 Audience: TypeAlias = Literal["fabric", "powerbi", "graph", "storage"]
@@ -175,6 +176,13 @@ class TokenCache:
         }
         self.save_tokens(tokens)
 
+    def forget(self, which: Callable[[str], bool]) -> None:
+        """Drop the tokens whose key matches, keeping the others."""
+        tokens = self.load_tokens()
+        kept = {k: v for k, v in tokens.items() if not which(k)}
+        if kept != tokens:
+            self.save_tokens(kept)
+
     def clear_cache(self) -> None:
         """Clear the token cache by deleting the cache file"""
         if self._memory is not None:
@@ -244,6 +252,25 @@ class OAuthProvider:
 
     def __init__(self, cache: TokenCache):
         self.cache = cache
+        # One browser sign-in for every audience of the process: the
+        # credential asks for the next scope with the account it signed in.
+        self._credential: InteractiveBrowserCredential | None = None
+
+    def credential(self) -> InteractiveBrowserCredential:
+        """The credential of the browser sign-in of this process."""
+        if self._credential is None:
+            self._credential = InteractiveBrowserCredential()
+        return self._credential
+
+    def sign_in(self, tenant_id: str | None = None) -> dict:
+        """Sign in through the browser now; the Fabric token it gives."""
+        self._credential = (
+            InteractiveBrowserCredential(tenant_id=tenant_id)
+            if tenant_id
+            else InteractiveBrowserCredential()
+        )
+        self.cache.forget(lambda key: key.endswith("_INTERACTIVE"))
+        return self.get_token("fabric")
 
     def get_token(self, audience: Audience = "fabric") -> dict:
         if audience not in _SCOPES:
@@ -259,8 +286,7 @@ class OAuthProvider:
             return self.cache.get_token(token_key)
 
         logger.info("Opening browser for user authentication...")
-        credential = InteractiveBrowserCredential()
-        new_token = credential.get_token(scope)
+        new_token = self.credential().get_token(scope)
 
         if not new_token:
             raise ResourceNotFoundError("Access token not found.")
@@ -521,6 +547,68 @@ def set_auth_provider(
     """
     global _token_manager
     _token_manager.set_auth_provider(source, credential_type=credential_type)
+
+
+def _claims(access_token: str) -> dict[str, Any]:
+    """The claims of an access token, read without checking its signature."""
+    try:
+        payload = access_token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+    except (IndexError, ValueError) as e:
+        raise AuthenticationError(f"Unreadable access token: {e}") from e
+    return claims if isinstance(claims, dict) else {}
+
+
+def sign_in(tenant_id: str | None = None) -> dict[str, str]:
+    """
+    Sign in through the browser now, and use that account from then on.
+
+    It does what ``set_auth_provider("oauth")`` does, but opens the browser
+    at once, for a fresh sign-in, instead of taking a token of an earlier
+    one from the cache. The other audiences (Power BI, Graph, OneLake) ask
+    no second sign-in.
+
+    Args:
+        tenant_id (str, optional): The tenant to sign in to. Defaults to the
+            home tenant of the account chosen in the browser.
+
+    Returns:
+        dict: Who signed in: ``tenant_id``, ``object_id`` (the Entra object
+        ID of the user) and ``username`` (their sign-in name).
+
+    Raises:
+        AuthenticationError: If the token says no tenant or user.
+
+    Examples:
+        ```python
+        import pyfabricops as pf
+
+        me = pf.sign_in()
+        print(me["username"], me["tenant_id"])
+        ```
+    """
+    global _token_manager
+    _token_manager.set_auth_provider("oauth")
+    token = _token_manager.oauth_provider.sign_in(tenant_id)
+    claims = _claims(token["access_token"])
+    tenant, user = claims.get("tid"), claims.get("oid")
+    if not tenant or not user:
+        raise AuthenticationError(
+            "The token of the sign-in names no tenant or user."
+        )
+    username = (
+        claims.get("upn")
+        or claims.get("preferred_username")
+        or claims.get("unique_name")
+        or claims.get("name")
+        or user
+    )
+    return {
+        "tenant_id": str(tenant).lower(),
+        "object_id": str(user).lower(),
+        "username": str(username),
+    }
 
 
 def clear_token_cache() -> None:

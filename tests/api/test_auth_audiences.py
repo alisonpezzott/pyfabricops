@@ -132,3 +132,49 @@ def test_a_notebook_asks_notebookutils_for_the_matching_resource(
         provider.get_token(audience)  # type: ignore[arg-type]
 
     credentials.getToken.assert_called_once_with(resource)
+
+
+def _token_of(claims: dict) -> str:
+    """An unsigned access token that carries these claims."""
+    import base64
+    import json
+
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()
+    return f"header.{body.rstrip('=')}.signature"
+
+
+def test_sign_in_opens_the_browser_and_says_who(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh sign-in, whose token gives the tenant and the user."""
+    from pyfabricops.api import auth
+
+    manager = auth.TokenManager()
+    manager.cache = TokenCache(str(tmp_path / "token_cache.json"))
+    manager.oauth_provider = OAuthProvider(manager.cache)
+    manager.cache.store_token("FABRIC_INTERACTIVE", "someone-else", 3600)
+    monkeypatch.setattr(auth, "_token_manager", manager)
+    credential = MagicMock()
+    credential.get_token.return_value = SimpleNamespace(
+        token=_token_of(
+            {"tid": "TENANT", "oid": "USER", "upn": "me@contoso.com"}
+        ),
+        expires_on=4_102_444_800,
+    )
+    with patch(
+        "pyfabricops.api.auth.InteractiveBrowserCredential",
+        return_value=credential,
+    ) as browser:
+        me = auth.sign_in("tenant")
+        auth._get_token("graph")
+
+    assert me == {
+        "tenant_id": "tenant",
+        "object_id": "user",
+        "username": "me@contoso.com",
+    }
+    # One browser for every audience, and the cached token of someone else
+    # not taken.
+    browser.assert_called_once_with(tenant_id="tenant")
+    assert credential.get_token.call_count == 2
+    assert manager.auth_provider == "oauth"

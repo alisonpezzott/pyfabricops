@@ -112,9 +112,12 @@ pip install pyfabricops
 pyfabricops cicd-init
 ```
 
-`cicd-init` asks for the platform (GitHub Actions or Azure DevOps) and the
-workspace, branch and tenant of each environment, then writes
-`environments.yml`, the pipelines and the files of the repository. The
+`cicd-init` signs you in through the browser, asks for the platform
+(GitHub Actions or Azure DevOps) and the workspace and branch of each
+environment, then writes `environments.yml`, the pipelines and the files
+of the repository, and, once you confirm, creates the workspaces that do
+not exist yet, the service principal and its access, and the secrets of
+the CI (`--offline` writes the files only). The
 pipelines install pyfabricops from `requirements.txt` and run the
 `pyfabricops` command: the repository holds no script, and moving to a
 newer pyfabricops is one line and `pyfabricops cicd-init` again.

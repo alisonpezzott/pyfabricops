@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from pyfabricops import __version__
-from pyfabricops.cicd import config
+from pyfabricops.cicd import config, provision
 from pyfabricops.cicd.check import check_repository
 from pyfabricops.cicd.config import parse
 from pyfabricops.cicd.scaffold import (
@@ -53,7 +53,7 @@ def init(folder: Path, platform: str, apps: bool) -> int:
         ),
         encoding="utf-8",
     )
-    return main(["--answers", str(answers), "--yes"])
+    return main(["--answers", str(answers), "--yes", "--offline"])
 
 
 def files(folder: Path) -> dict[str, str]:
@@ -196,7 +196,7 @@ def test_a_dry_run_writes_nothing(folder: Path) -> None:
         ANSWERS.format(platform="github", apps="false", tenant=TENANT),
         encoding="utf-8",
     )
-    assert main(["--answers", str(answers), "--dry-run"]) == 0
+    assert main(["--answers", str(answers), "--dry-run", "--offline"]) == 0
     assert files(folder) == {}
 
 
@@ -207,7 +207,16 @@ def test_the_requirement_can_name_a_branch(folder: Path) -> None:
         encoding="utf-8",
     )
     spec = "pyfabricops @ git+https://github.com/o/r@branch"
-    main(["--answers", str(answers), "--yes", "--requirement", spec])
+    main(
+        [
+            "--answers",
+            str(answers),
+            "--yes",
+            "--offline",
+            "--requirement",
+            spec,
+        ]
+    )
     assert spec in (folder / "requirements.txt").read_text("utf-8")
 
 
@@ -277,3 +286,108 @@ def test_without_git_the_next_steps_only_push() -> None:
     steps = next_steps(Answers("github", False), environments)
     assert "Push the repository." in steps
     assert not any("git-connect" in s for s in steps)
+
+
+def test_signed_in_the_tenant_is_taken_and_fabric_set_up(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    person = provision.Person(TENANT, "me", "me@contoso.com")
+    monkeypatch.setattr(provision, "sign_in", lambda tenant=None: person)
+    planned: list[dict[str, object]] = []
+
+    def plan(ask, who, root, environments, **kwargs):  # type: ignore[no-untyped-def]
+        planned.append(kwargs)
+        return provision.Plan(who, root, [], provision.Principal("spn"))
+
+    applied: list[provision.Plan] = []
+    monkeypatch.setattr(provision, "plan", plan)
+    monkeypatch.setattr(
+        provision, "apply", lambda p, say: applied.append(p) or 0
+    )
+    answers = folder.parent / "answers.yml"
+    answers.write_text(
+        "init: { platform: github, capacity: Sales, servicePrincipal: new }\n"
+        "environments:\n"
+        "  dev: { workspace: D, branch: develop, gitConnected: true }\n"
+        "  prod: { workspace: P, branch: main }\n",
+        encoding="utf-8",
+    )
+    assert main(["--answers", str(answers), "--yes"]) == 0
+    environments = config.parse(
+        (folder / "environments.yml").read_text("utf-8")
+    )
+    assert {e.tenant for e in environments} == {TENANT}
+    assert planned == [
+        {
+            "capacity": "Sales",
+            "principal": "new",
+            "interactive": False,
+            "platform": "github",
+        }
+    ]
+    assert len(applied) == 1
+    out = capsys.readouterr().out
+    assert "Signed in as me@contoso.com" in out
+    assert "In Fabric and Entra, as me@contoso.com:" in out
+
+
+def test_an_existing_repository_signs_in_only_when_asked(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init(folder, "github", False)
+    signed: list[str | None] = []
+    monkeypatch.setattr(
+        provision,
+        "sign_in",
+        lambda tenant=None: (
+            signed.append(tenant) or provision.Person(TENANT, "me", "me")
+        ),
+    )
+    monkeypatch.setattr(
+        provision,
+        "plan",
+        lambda ask, who, root, environments, **kwargs: provision.Plan(
+            who, root, [], provision.Principal("spn")
+        ),
+    )
+    monkeypatch.setattr(provision, "apply", lambda p, say: 0)
+    assert main(["--yes"]) == 0
+    assert signed == []
+    assert main(["--yes", "--sign-in"]) == 0
+    assert signed == [None]
+
+
+def test_signed_in_the_tenant_of_dev_and_prod_is_not_asked() -> None:
+    replies = iter(
+        [
+            "",  # platform: github
+            "Sales-DEV",  # dev workspace
+            "",  # dev branch
+            "Sales-PRD",  # prod workspace
+            "",  # prod branch
+            "",  # add an environment: no
+            "",  # connected to Git: yes
+            "",  # which one: dev
+            "",  # Fabric Apps: no
+        ]
+    )
+    answers = ask_answers(
+        Prompter(read=lambda _: next(replies), say=lambda _: None), TENANT
+    )
+    assert {e["tenant"] for e in answers.environments.values()} == {TENANT}
+
+
+def test_signed_in_the_next_steps_leave_out_what_is_done() -> None:
+    environments = parse(
+        "environments:\n  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(
+        Answers("github", False),
+        environments,
+        signed_in=True,
+        secrets_set=True,
+    )
+    assert not any("GitHub environment per environment" in s for s in steps)
+    assert "tenant settings" in steps[0]

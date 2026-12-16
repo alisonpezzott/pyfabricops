@@ -20,37 +20,47 @@ and no ID: the log of `deploy` names a workspace by its environment, such as
 
 | Command | What it does |
 | :--- | :--- |
-| [`cicd-init`](#cicd-init) | Writes `environments.yml`, the pipelines and the files of a repository. |
+| [`cicd-init`](#cicd-init) | Signs you in, writes `environments.yml`, the pipelines and the files of a repository, and sets up the workspaces and the service principal. |
 | [`cicd-check`](#cicd-check) | Checks the repository and the access to each environment. |
 | [`deploy`](#deploy) | Deploys the items of `fabric-workspace/` to an environment. |
 | [`deploy-app`](#deploy-app) | Deploys the Fabric Apps of `apps/` to an environment. |
 | [`resolve`](#resolve) | Tells a pipeline run what to deploy, and to which environments. |
 | [`environments`](#environments) | Lists or checks the environments of `environments.yml`. |
 | [`export-apps`](#export-apps) | Writes the Fabric Apps of the workspace connected to Git into the repository. |
-| [`git-connect`](#git-connect) | Connects the workspace connected to Git to the repository, with the service principal. |
+| [`git-connect`](#git-connect) | Connects the workspace connected to Git to the repository, signed in as you, and gives you and the service principal Git credentials on it. |
 | [`git-credentials`](#git-credentials) | Gives the service principal Git credentials on the workspace connected to Git. |
 
 ## cicd-init
 
-In a folder without `environments.yml`, asks for the platform, the
-workspace, branch and tenant of dev and prod, more environments, which one
-is connected to Git and whether there are Fabric Apps; then writes
-everything at once, once you confirm. In a repository that has
-`environments.yml`, asks nothing and writes the pipelines again from it.
+In a folder without `environments.yml`, it first signs you in through the
+browser: the tenant of dev and prod is the one you sign in to. Then it asks
+for the platform, the workspace and branch of dev and prod, more
+environments, which one is connected to Git and whether there are Fabric
+Apps; the capacity of each workspace that does not exist yet; and the
+service principal of the pipelines, an existing one by its client ID, or
+blank to create one. It shows the files to write and what to set up in
+Fabric and Entra, and does it all once you confirm (see
+[Set up by cicd-init](setup.md#set-up-by-cicd-init)). In a repository
+that has `environments.yml`, it asks nothing and writes the pipelines
+again from it; `--sign-in` sets up its environments too.
 
 ```bash
 pyfabricops cicd-init
+pyfabricops cicd-init --offline                   # the files only
+pyfabricops cicd-init --sign-in                   # an existing repository, set up
 pyfabricops cicd-init --platform azure            # an existing repository
 pyfabricops cicd-init --answers answers.yml --yes # no question
 ```
 
 | Option | What it does |
 | :--- | :--- |
-| `--answers` | Takes the answers from a file: `environments.yml` as it should be, plus an `init:` mapping with `platform` (`github` or `azure`) and `apps` (`true` or `false`). Refused when `environments.yml` exists. |
+| `--answers` | Takes the answers from a file: `environments.yml` as it should be, plus an `init:` mapping with `platform` (`github` or `azure`), `apps` (`true` or `false`) and, for the sign-in, `capacity` (of each workspace to create: a name, an ID, or `none` for Pro) and `servicePrincipal` (a client ID, or `new`). Refused when `environments.yml` exists. |
+| `--offline` | Writes the files only: no sign-in, nothing set up in Fabric or Entra, as before 0.16.0. |
+| `--sign-in` | In a repository that has `environments.yml`, signs in and sets up its environments too. |
 | `--platform` | `github` or `azure`: the platform of an existing repository, when its pipelines do not tell it. |
 | `--requirement` | The pyfabricops line of `requirements.txt`. Default: `pyfabricops==` the installed version. |
-| `--dry-run` | Shows what it would write, and writes nothing. |
-| `--yes` | Writes without asking to confirm. |
+| `--dry-run` | Shows what it would write and set up, and does nothing. Signed in, it still reads the workspaces and capacities. |
+| `--yes` | Does it without asking to confirm. |
 
 What it writes:
 
@@ -162,14 +172,17 @@ Writes the Fabric Apps of the workspace connected to Git into
 ## git-connect
 
 Connects the workspace of the environment connected to Git to the
-repository, once, as the service principal: the source control
-connection, the Git connection of the workspace on its branch and the
-folder `fabric-workspace`, the Git credentials of the service principal,
-and the first commit or update. See [Connect dev to Git](setup.md#connect-dev-to-git).
+repository, once, signed in as you through the browser: the source
+control connection, which you own, the Git connection of the workspace on
+its branch and the folder `fabric-workspace`, your Git credentials and
+those of the service principal of `.env.<environment>`, and the first
+commit or update. The service principal needs no more than Contributor.
+See [Connect dev to Git](setup.md#connect-dev-to-git).
 
 ```bash
 pyfabricops git-connect
 pyfabricops git-connect --owner <object ID of a user>
+pyfabricops git-connect --service-principal       # no browser
 ```
 
 | Option | What it does |
@@ -177,8 +190,9 @@ pyfabricops git-connect --owner <object ID of a user>
 | `--environment` | The environment connected to Git. Default: the one of `environments.yml`. |
 | `--repository` | The URL of the repository. Default: the remote `origin` of the checkout. |
 | `--connection` | The source control connection, by name or ID. Default: the one that points at the repository, created when there is none. |
-| `--owner` | The Entra object ID of a user to make an owner of a connection it creates; repeatable. |
+| `--owner` | The Entra object ID of a user to make an owner of the connection, created or found; repeatable. |
 | `--no-commit` | Does not commit the items of the workspace to an empty branch. |
+| `--service-principal` | Does it all as the service principal, with no browser, as before 0.16.0: it must be an Admin of the workspace to connect it, and owns the connection it creates. |
 
 ## git-credentials
 

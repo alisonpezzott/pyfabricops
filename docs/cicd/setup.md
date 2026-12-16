@@ -1,8 +1,30 @@
 # Before the first deploy
 
-`pyfabricops cicd-init` writes the repository and lists what is left
-outside it. This page tells each step in full. `pyfabricops cicd-check`
-tells which ones are missing.
+`pyfabricops cicd-init` writes the repository, sets up what it can with
+your sign-in, and lists what is left outside it. This page tells each step
+in full. `pyfabricops cicd-check` tells which ones are missing.
+
+## Set up by cicd-init
+
+`pyfabricops cicd-init` first signs you in through the browser. With that
+sign-in, once you confirm the plan it shows, it does what would otherwise
+take the portal, Entra ID and the settings of the CI platform:
+
+| What | How |
+| :--- | :--- |
+| **The tenant** of dev and prod | The one you signed in to, written in `environments.yml`. Another environment may name another one; it is then left out of what follows. |
+| **Each workspace that does not exist yet** | Created by you, on the capacity you choose from those you can use, or none for a Pro workspace. You are its Admin. |
+| **The service principal** of the pipelines | An existing one, by its client ID (with its secret, asked without echo, or read from `.env.<environment>`), or, left blank, a new application named `pyfabricops-<repository folder>`, which you own, with a secret per environment. A tenant that does not let users register applications refuses it: give an existing one. |
+| **Its access** | A Contributor of each workspace, which is all it needs: `pyfabricops git-connect` connects dev to Git as you. One with a role already keeps it. |
+| **`.env.<environment>`** | Written with its credentials when missing, and only when Git ignores it. |
+| **The secrets of the CI** | On GitHub, with `gh` signed in and the remote `origin` on GitHub: each GitHub environment, created when missing, gets those of `FAB_TENANT_ID`, `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET` it does not have yet, sent through stdin; a secret it has keeps its value, and an environment that exists keeps its protection rules. On Azure DevOps, the variable groups stay yours to make. |
+| **A check** | The service principal signs in with each secret and reads each workspace. A new secret or role can take a few minutes. |
+
+Run it again with `--sign-in` in the repository: what is done stays as it
+is, so it creates a workspace added to `environments.yml` since.
+`--offline` writes the files only, and leaves all of the steps below to
+you. A Fabric administrator still has to allow the service principal to
+use the Fabric APIs (below): no API does it.
 
 ## In Fabric and Entra
 
@@ -72,13 +94,15 @@ principal of dev in `.env.dev`:
 pyfabricops git-connect
 ```
 
-It does, as the service principal, what would otherwise take the portal
-and a few screens:
+It signs you in through the browser and does, as you, what would
+otherwise take the portal and a few screens. Connecting a workspace to
+Git takes an Admin of it, which you are; the service principal only gets
+Git credentials of its own, which takes no more than Contributor.
 
 1. **The source control connection** through which Fabric reaches the
    repository, the remote `origin` of the checkout. It takes the one, among
-   those the service principal is a user of, that points at the
-   repository, or creates one:
+   those you can use, that points at the repository, or creates one, which
+   you own:
     - **Azure DevOps:** with the credentials of the service principal,
       which must be a user of the organization with access to the
       repository. When its secret changes, update the connection too.
@@ -90,13 +114,17 @@ and a few screens:
       from `.env.dev` afterwards, and renew it in the connection when it
       expires.
 
-    The service principal owns a connection it creates; `--owner <object
-    ID>` makes a user an owner too, such as to renew its token.
+    The service principal is made a user of it; `--owner <object ID>`
+    makes another person an owner too, such as to renew its token.
 2. **The Git connection of the dev workspace**, on `develop` and the
-   folder `fabric-workspace`, with that connection as the Git credentials
-   of the service principal. Fabric keeps Git credentials per identity
-   and per workspace, and a run of `develop` reads the Git status with
-   those of the service principal.
+   folder `fabric-workspace`, with that connection as your Git
+   credentials and those of the service principal. Fabric keeps Git
+   credentials per identity and per workspace: you see the account in
+   Source control, and a run of `develop` reads the Git status with those
+   of the service principal. Each other developer adds their own account
+   in Source control, or uses this connection once made a user of it.
+   On GitHub, a commit made through a connection is authored by the
+   account of its token.
 3. **The first sync.** When `develop` holds no item yet, the items of the
    workspace are committed to it; otherwise the workspace is updated from
    it. `--no-commit` leaves the commit to you.
@@ -120,6 +148,10 @@ it knows:
 `pyfabricops git-credentials` only points the Git credentials of the
 service principal at a connection, for a workspace connected by hand.
 
+With no browser, `pyfabricops git-connect --service-principal` does it all
+as the service principal, as before 0.16.0: it must then be an Admin of
+the workspace, and owns the connection it creates.
+
 ## Check it all
 
 Copy `.env.example` to `.env.<environment>` for each environment, with the
@@ -133,7 +165,7 @@ pyfabricops cicd-check --plan
 
 ```text
 PASS  repository  environments.yml: valid
-PASS  repository  .github/workflows/deploy.yml: of 0.15.0
+PASS  repository  .github/workflows/deploy.yml: of 0.16.0
 PASS  repository  requirements.txt: ok
 PASS  dev         credentials: from .env.dev
 PASS  dev         tenant: matches
