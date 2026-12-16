@@ -391,3 +391,26 @@ def test_signed_in_the_next_steps_leave_out_what_is_done() -> None:
     )
     assert not any("GitHub environment per environment" in s for s in steps)
     assert "tenant settings" in steps[0]
+
+
+def test_the_capacity_and_client_id_can_be_given_on_the_command_line(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init(folder, "github", False)
+    monkeypatch.setattr(
+        provision,
+        "sign_in",
+        lambda tenant=None: provision.Person(TENANT, "me", "me"),
+    )
+    given: list[dict[str, object]] = []
+
+    def plan(ask, who, root, environments, **kwargs):  # type: ignore[no-untyped-def]
+        given.append(kwargs)
+        return provision.Plan(who, root, [], provision.Principal("spn"))
+
+    monkeypatch.setattr(provision, "plan", plan)
+    monkeypatch.setattr(provision, "apply", lambda p, say: 0)
+    args = ["--sign-in", "--yes", "--capacity", "Sales", "--client-id", "new"]
+    assert main(args) == 0
+    assert given[0]["capacity"] == "Sales"
+    assert given[0]["principal"] == "new"

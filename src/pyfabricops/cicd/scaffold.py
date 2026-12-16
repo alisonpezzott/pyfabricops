@@ -750,6 +750,18 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     parser.add_argument(
         "--yes", action="store_true", help="write without asking to confirm"
     )
+    parser.add_argument(
+        "--capacity",
+        help="signed in: the capacity of each workspace to create, by name "
+        "or ID, or none for Pro; default: asked (init.capacity of the "
+        "answers)",
+    )
+    parser.add_argument(
+        "--client-id",
+        help="signed in: the client ID of the service principal of the "
+        "pipelines, or new to create one; default: asked "
+        "(init.servicePrincipal of the answers)",
+    )
     online = parser.add_mutually_exclusive_group()
     online.add_argument(
         "--offline",
@@ -808,8 +820,8 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             person,
             root,
             environments,
-            capacity=answers.capacity,
-            principal=answers.principal,
+            capacity=args.capacity or answers.capacity,
+            principal=args.client_id or answers.principal,
             interactive=not args.yes,
             platform=answers.platform,
         )

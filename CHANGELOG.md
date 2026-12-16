@@ -24,8 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the plan and does it once you confirm, then checks that the
   service principal reads each workspace. `--offline`
   writes the files only; `--sign-in` sets up the environments of an
-  existing repository. `init.capacity` and `init.servicePrincipal` answer
-  the new questions in `--answers`.
+  existing repository. `--capacity` and `--client-id`, or
+  `init.capacity` and `init.servicePrincipal` in `--answers`, answer the
+  new questions.
 - `pyfabricops git-connect --service-principal`: the former behaviour,
   with no browser.
 
