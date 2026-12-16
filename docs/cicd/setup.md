@@ -20,6 +20,11 @@ take the portal, Entra ID and the settings of the CI platform:
 | **The secrets of the CI** | On GitHub, with `gh` signed in and the remote `origin` on GitHub: each GitHub environment, created when missing, gets those of `FAB_TENANT_ID`, `FAB_CLIENT_ID` and `FAB_CLIENT_SECRET` it does not have yet, sent through stdin; a secret it has keeps its value, and an environment that exists keeps its protection rules. On Azure DevOps, the variable groups stay yours to make. |
 | **A check** | The service principal signs in with each secret and reads each workspace. A new secret or role can take a few minutes. |
 
+The sign-in is kept between runs, encrypted for you: `git-connect`, or
+`cicd-init` run again, takes the same account without the browser while
+its session lasts, and says which one. `--another-account` signs in as
+someone else.
+
 Run it again with `--sign-in` in the repository: what is done stays as it
 is, so it creates a workspace added to `environments.yml` since.
 `--offline` writes the files only, and leaves all of the steps below to

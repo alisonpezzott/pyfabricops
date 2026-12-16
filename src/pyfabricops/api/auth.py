@@ -11,7 +11,13 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypeAlias
 
 import requests
-from azure.identity import InteractiveBrowserCredential
+from azure.core.exceptions import ClientAuthenticationError
+from azure.identity import (
+    AuthenticationRecord,
+    AuthenticationRequiredError,
+    InteractiveBrowserCredential,
+    TokenCachePersistenceOptions,
+)
 from dotenv import load_dotenv
 
 from ..utils.exceptions import (
@@ -247,29 +253,120 @@ class EnvCredentialProvider(CredentialProvider):
         }
 
 
+# The name of the session of the browser sign-in that MSAL keeps between
+# runs, encrypted for the user (DPAPI on Windows, the Keychain on macOS,
+# libsecret on Linux).
+SESSION_NAME = "pyfabricops"
+
+
 class OAuthProvider:
-    """OAuth interactive authentication provider"""
+    """
+    OAuth interactive authentication provider.
+
+    The browser sign-in is kept between runs: MSAL keeps the session in a
+    store encrypted for the user, and ``auth_record.json``, next to the
+    token cache, names the account, so that the next run asks for a token
+    without the browser. ``clear_token_cache()`` forgets both.
+    """
 
     def __init__(self, cache: TokenCache):
         self.cache = cache
         # One browser sign-in for every audience of the process: the
         # credential asks for the next scope with the account it signed in.
         self._credential: InteractiveBrowserCredential | None = None
+        self.record_file = os.path.join(
+            os.path.dirname(os.path.abspath(cache.cache_file)),
+            "auth_record.json",
+        )
+
+    def _persistence(self) -> dict[str, Any]:
+        """The options that keep the session between runs, when they can."""
+        return {
+            "cache_persistence_options": TokenCachePersistenceOptions(
+                name=SESSION_NAME
+            )
+        }
+
+    def _new(
+        self,
+        record: AuthenticationRecord | None,
+        tenant_id: str | None,
+        silent: bool = False,
+    ) -> InteractiveBrowserCredential:
+        """
+        A credential of the account of the record, or of whoever signs in;
+        ``silent`` raises AuthenticationRequiredError instead of opening the
+        browser.
+        """
+        options: dict[str, Any] = self._persistence()
+        if record is not None:
+            options["authentication_record"] = record
+            options["tenant_id"] = record.tenant_id
+        elif tenant_id:
+            options["tenant_id"] = tenant_id
+        if silent:
+            options["disable_automatic_authentication"] = True
+        try:
+            return InteractiveBrowserCredential(**options)
+        except ValueError as e:
+            # No encrypted store (a Linux without libsecret): this process
+            # only.
+            logger.warning(f"The sign-in is not kept between runs: {e}")
+            options.pop("cache_persistence_options")
+            return InteractiveBrowserCredential(**options)
+
+    def load_record(self) -> AuthenticationRecord | None:
+        """The account of the last sign-in, if one is kept."""
+        try:
+            with open(self.record_file, encoding="utf-8") as f:
+                return AuthenticationRecord.deserialize(f.read())
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def _save_record(self, record: AuthenticationRecord) -> None:
+        """Keep the account of a sign-in, readable only by the user."""
+        folder = os.path.dirname(self.record_file)
+        try:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=folder, prefix=".record-")
+            with os.fdopen(handle, "w", encoding="utf-8") as f:
+                f.write(record.serialize())
+            os.replace(temporary, self.record_file)
+        except OSError as e:
+            logger.warning(f"The sign-in is not kept between runs: {e}")
+
+    def forget_record(self) -> None:
+        """Forget the account of the last sign-in."""
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.record_file)
+        self._credential = None
 
     def credential(self) -> InteractiveBrowserCredential:
-        """The credential of the browser sign-in of this process."""
+        """The credential of the browser sign-in, the kept one if any."""
         if self._credential is None:
-            self._credential = InteractiveBrowserCredential()
+            self._credential = self._new(self.load_record(), None)
         return self._credential
 
-    def sign_in(self, tenant_id: str | None = None) -> dict:
-        """Sign in through the browser now; the Fabric token it gives."""
-        self._credential = (
-            InteractiveBrowserCredential(tenant_id=tenant_id)
-            if tenant_id
-            else InteractiveBrowserCredential()
-        )
+    def sign_in(
+        self, tenant_id: str | None = None, fresh: bool = False
+    ) -> dict:
+        """
+        Sign in now; the Fabric token it gives. The account of the last
+        sign-in is taken without the browser while its session lasts,
+        unless ``fresh`` or another tenant is asked for.
+        """
         self.cache.forget(lambda key: key.endswith("_INTERACTIVE"))
+        record = None if fresh else self.load_record()
+        if record is not None and tenant_id in (None, record.tenant_id):
+            try:
+                self._new(record, None, silent=True).get_token(FABRIC_SCOPE)
+                self._credential = self._new(record, None)
+                return self.get_token("fabric")
+            except (AuthenticationRequiredError, ClientAuthenticationError):
+                logger.info("The kept sign-in has expired: signing in again.")
+        credential = self._new(None, tenant_id)
+        self._save_record(credential.authenticate(scopes=[FABRIC_SCOPE]))
+        self._credential = credential
         return self.get_token("fabric")
 
     def get_token(self, audience: Audience = "fabric") -> dict:
@@ -560,18 +657,25 @@ def _claims(access_token: str) -> dict[str, Any]:
     return claims if isinstance(claims, dict) else {}
 
 
-def sign_in(tenant_id: str | None = None) -> dict[str, str]:
+def sign_in(
+    tenant_id: str | None = None, *, fresh: bool = False
+) -> dict[str, str]:
     """
-    Sign in through the browser now, and use that account from then on.
+    Sign in, and use that account from then on.
 
-    It does what ``set_auth_provider("oauth")`` does, but opens the browser
-    at once, for a fresh sign-in, instead of taking a token of an earlier
-    one from the cache. The other audiences (Power BI, Graph, OneLake) ask
-    no second sign-in.
+    It does what ``set_auth_provider("oauth")`` does, and says who signed
+    in. The sign-in is kept between runs, encrypted for the user: while
+    its session lasts, the account of the last sign-in is taken without
+    the browser. The other audiences (Power BI, Graph, OneLake) ask no
+    second sign-in. ``clear_token_cache()`` forgets it.
 
     Args:
         tenant_id (str, optional): The tenant to sign in to. Defaults to the
-            home tenant of the account chosen in the browser.
+            home tenant of the account chosen in the browser, or the tenant
+            of the last sign-in. Another tenant than that one opens the
+            browser.
+        fresh (bool): Open the browser even when a sign-in is kept, such as
+            to sign in as someone else. Defaults to False.
 
     Returns:
         dict: Who signed in: ``tenant_id``, ``object_id`` (the Entra object
@@ -590,7 +694,7 @@ def sign_in(tenant_id: str | None = None) -> dict[str, str]:
     """
     global _token_manager
     _token_manager.set_auth_provider("oauth")
-    token = _token_manager.oauth_provider.sign_in(tenant_id)
+    token = _token_manager.oauth_provider.sign_in(tenant_id, fresh=fresh)
     claims = _claims(token["access_token"])
     tenant, user = claims.get("tid"), claims.get("oid")
     if not tenant or not user:
@@ -613,13 +717,15 @@ def sign_in(tenant_id: str | None = None) -> dict[str, str]:
 
 def clear_token_cache() -> None:
     """
-    Clear the token cache by deleting the cache file.
+    Clear the token cache by deleting the cache file, and forget the
+    browser sign-in kept between runs.
 
     This will force all subsequent token requests to retrieve new tokens
     from the authentication provider. With ``set_auth_provider("env")``
     each identity (tenant, client ID and, for the password flow, user) has
     its own cache entry, so switching credentials needs no clearing; clear
-    the cache to sign in with another account through ``"oauth"``.
+    the cache to sign in with another account through ``"oauth"`` or
+    ``sign_in()`` (or call ``sign_in(fresh=True)``).
 
     Returns:
         None
@@ -634,6 +740,7 @@ def clear_token_cache() -> None:
     """
     global _token_manager
     _token_manager.cache.clear_cache()
+    _token_manager.oauth_provider.forget_record()
 
 
 def _get_token(

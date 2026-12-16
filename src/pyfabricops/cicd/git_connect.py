@@ -567,6 +567,12 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         "it must be an Admin of the workspace, and owns the connection it "
         "creates",
     )
+    parser.add_argument(
+        "--another-account",
+        action="store_true",
+        help="open the browser to sign in, even when a sign-in is kept from "
+        "an earlier run, such as to use another account",
+    )
     args = parser.parse_args(argv)
     environment = target(args.environment)
     branch = branch_of(environment)
@@ -593,8 +599,11 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         print(f"{environment.name}: the Git credentials work; {said}")
         return 0
 
-    person = provision.sign_in(environment.tenant)
-    print(f"Signed in as {person.username}.")
+    person = provision.sign_in(environment.tenant, fresh=args.another_account)
+    print(
+        f"Signed in as {person.username} (--another-account to sign in as "
+        "someone else)."
+    )
     if environment.tenant and person.tenant != environment.tenant:
         raise SystemExit(
             f"{environment.where}: you signed in to another tenant than the "

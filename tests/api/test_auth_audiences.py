@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from azure.identity import AuthenticationRecord
 
 from pyfabricops.api.auth import (
     FabricNotebookProvider,
@@ -143,16 +144,15 @@ def _token_of(claims: dict) -> str:
     return f"header.{body.rstrip('=')}.signature"
 
 
-def test_sign_in_opens_the_browser_and_says_who(
+def _signed_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A fresh sign-in, whose token gives the tenant and the user."""
+) -> tuple[object, MagicMock]:
+    """A token manager of its own, and the credential the browser gives."""
     from pyfabricops.api import auth
 
     manager = auth.TokenManager()
     manager.cache = TokenCache(str(tmp_path / "token_cache.json"))
     manager.oauth_provider = OAuthProvider(manager.cache)
-    manager.cache.store_token("FABRIC_INTERACTIVE", "someone-else", 3600)
     monkeypatch.setattr(auth, "_token_manager", manager)
     credential = MagicMock()
     credential.get_token.return_value = SimpleNamespace(
@@ -161,6 +161,24 @@ def test_sign_in_opens_the_browser_and_says_who(
         ),
         expires_on=4_102_444_800,
     )
+    credential.authenticate.return_value = AuthenticationRecord(
+        "tenant",
+        "client",
+        "login.microsoftonline.com",
+        "home",
+        "me@contoso.com",
+    )
+    return manager, credential
+
+
+def test_sign_in_opens_the_browser_and_says_who(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first sign-in, whose token gives the tenant and the user."""
+    from pyfabricops.api import auth
+
+    manager, credential = _signed_in(tmp_path, monkeypatch)
+    manager.cache.store_token("FABRIC_INTERACTIVE", "someone-else", 3600)
     with patch(
         "pyfabricops.api.auth.InteractiveBrowserCredential",
         return_value=credential,
@@ -173,8 +191,82 @@ def test_sign_in_opens_the_browser_and_says_who(
         "object_id": "user",
         "username": "me@contoso.com",
     }
-    # One browser for every audience, and the cached token of someone else
-    # not taken.
-    browser.assert_called_once_with(tenant_id="tenant")
+    # The browser once, for every audience, kept encrypted between runs;
+    # the cached token of someone else not taken.
+    credential.authenticate.assert_called_once()
+    assert browser.call_count == 1
+    assert browser.call_args.kwargs["tenant_id"] == "tenant"
+    assert browser.call_args.kwargs["cache_persistence_options"].name == (
+        "pyfabricops"
+    )
     assert credential.get_token.call_count == 2
     assert manager.auth_provider == "oauth"
+    assert (tmp_path / "auth_record.json").is_file()
+
+
+def test_a_kept_sign_in_opens_no_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next run takes the account of the record, silently."""
+    from pyfabricops.api import auth
+
+    manager, credential = _signed_in(tmp_path, monkeypatch)
+    with patch(
+        "pyfabricops.api.auth.InteractiveBrowserCredential",
+        return_value=credential,
+    ):
+        auth.sign_in()
+        credential.authenticate.reset_mock()
+        manager.oauth_provider = OAuthProvider(manager.cache)  # a new run
+        assert auth.sign_in()["username"] == "me@contoso.com"
+        credential.authenticate.assert_not_called()
+
+        # Another tenant, or fresh, opens the browser.
+        auth.sign_in("another-tenant")
+        auth.sign_in(fresh=True)
+        assert credential.authenticate.call_count == 2
+
+
+def test_an_expired_kept_sign_in_opens_the_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from azure.identity import AuthenticationRequiredError
+
+    from pyfabricops.api import auth
+
+    manager, credential = _signed_in(tmp_path, monkeypatch)
+    silent = MagicMock()
+    silent.get_token.side_effect = AuthenticationRequiredError(
+        scopes=["fabric"]
+    )
+
+    def browser(**options: object) -> MagicMock:
+        return (
+            silent
+            if options.get("disable_automatic_authentication")
+            else credential
+        )
+
+    with patch(
+        "pyfabricops.api.auth.InteractiveBrowserCredential",
+        side_effect=browser,
+    ):
+        auth.sign_in()
+        credential.authenticate.reset_mock()
+        auth.sign_in()
+    credential.authenticate.assert_called_once()
+
+
+def test_clearing_the_cache_forgets_the_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyfabricops.api import auth
+
+    manager, credential = _signed_in(tmp_path, monkeypatch)
+    with patch(
+        "pyfabricops.api.auth.InteractiveBrowserCredential",
+        return_value=credential,
+    ):
+        auth.sign_in()
+    auth.clear_token_cache()
+    assert manager.oauth_provider.load_record() is None

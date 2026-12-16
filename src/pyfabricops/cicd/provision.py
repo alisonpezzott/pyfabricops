@@ -72,9 +72,12 @@ class Person:
     username: str
 
 
-def sign_in(tenant: str | None = None) -> Person:
-    """Sign in through the browser; every call after runs as that person."""
-    me = pf.sign_in(tenant)
+def sign_in(tenant: str | None = None, fresh: bool = False) -> Person:
+    """
+    Sign in, through the browser unless a sign-in is kept; every call after
+    runs as that person. ``fresh`` opens the browser anyway.
+    """
+    me = pf.sign_in(tenant, fresh=fresh)
     return Person(me["tenant_id"], me["object_id"], me["username"])
 
 
@@ -708,15 +711,19 @@ def apply(plan: Plan, say: Callable[[str], None] = print) -> int:
         say(f"  client ID {principal.client_id}")
     for w in plan.workspaces:
         if w.id is None:
-            created = required(
-                request(
-                    "post",
-                    "/workspaces",
-                    {"displayName": w.name}
-                    | ({"capacityId": w.capacity.id} if w.capacity else {}),
-                ),
-                f"create the workspace {w.name}",
+            result = request(
+                "post",
+                "/workspaces",
+                {"displayName": w.name}
+                | ({"capacityId": w.capacity.id} if w.capacity else {}),
             )
+            if not result.success and "AlreadyExists" in str(result.error):
+                raise SystemExit(
+                    f"Workspace {w.name} exists already, but you have no "
+                    "access to it: ask an Admin of it for one, or give the "
+                    "environment another workspace in environments.yml."
+                )
+            created = required(result, f"create the workspace {w.name}")
             w.id = str(created["id"])
             say(f"Workspace {w.name}: created.")
         w.granted = grant(w.id, principal, patient=created_now)

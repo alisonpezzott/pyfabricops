@@ -228,7 +228,7 @@ def fabric(
     monkeypatch.setattr(
         git_connect.provision,
         "sign_in",
-        lambda tenant=None: (
+        lambda tenant=None, fresh=False: (
             fake.signed_in.append(tenant)
             or Person("tenant", "me", "me@contoso.com")
         ),

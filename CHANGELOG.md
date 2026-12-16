@@ -8,10 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.16.0] - 2026-12-15
 
 ### Added
-- `pf.sign_in()`: signs in through the browser at once, for a fresh
-  sign-in instead of a cached token, and returns who signed in
-  (`tenant_id`, `object_id`, `username`). Every call after runs as that
-  account, as with `set_auth_provider("oauth")`.
+- `pf.sign_in()`: signs in and returns who signed in (`tenant_id`,
+  `object_id`, `username`). Every call after runs as that account, as with
+  `set_auth_provider("oauth")`; `fresh=True` opens the browser to sign in
+  as someone else.
+- The browser sign-in is kept between runs: MSAL keeps the session
+  encrypted for the user (DPAPI on Windows, the Keychain on macOS,
+  libsecret on Linux) and `auth_record.json`, next to the token cache,
+  names the account, so the next run, such as `git-connect` after
+  `cicd-init`, opens no browser while the session lasts.
+  `clear_token_cache()` forgets it; `--another-account` on `cicd-init` and
+  `git-connect` signs in as someone else.
 - `pyfabricops cicd-init` signs you in through the browser before it asks
   anything, and with that sign-in sets up what was left to the portal:
   the tenant of dev and prod, from the sign-in; each workspace that does

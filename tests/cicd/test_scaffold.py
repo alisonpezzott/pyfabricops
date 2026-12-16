@@ -294,7 +294,9 @@ def test_signed_in_the_tenant_is_taken_and_fabric_set_up(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     person = provision.Person(TENANT, "me", "me@contoso.com")
-    monkeypatch.setattr(provision, "sign_in", lambda tenant=None: person)
+    monkeypatch.setattr(
+        provision, "sign_in", lambda tenant=None, fresh=False: person
+    )
     planned: list[dict[str, object]] = []
 
     def plan(ask, who, root, environments, **kwargs):  # type: ignore[no-untyped-def]
@@ -341,7 +343,7 @@ def test_an_existing_repository_signs_in_only_when_asked(
     monkeypatch.setattr(
         provision,
         "sign_in",
-        lambda tenant=None: (
+        lambda tenant=None, fresh=False: (
             signed.append(tenant) or provision.Person(TENANT, "me", "me")
         ),
     )
@@ -400,7 +402,7 @@ def test_the_capacity_and_client_id_can_be_given_on_the_command_line(
     monkeypatch.setattr(
         provision,
         "sign_in",
-        lambda tenant=None: provision.Person(TENANT, "me", "me"),
+        lambda tenant=None, fresh=False: provision.Person(TENANT, "me", "me"),
     )
     given: list[dict[str, object]] = []
 

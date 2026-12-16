@@ -775,6 +775,12 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         help="in a repository with environments.yml, sign in and set up its "
         "environments in Fabric and Entra too",
     )
+    parser.add_argument(
+        "--another-account",
+        action="store_true",
+        help="open the browser to sign in, even when a sign-in is kept from "
+        "an earlier run, such as to use another account",
+    )
     args = parser.parse_args(argv)
     ask = Prompter()
     root = root_folder()
@@ -790,11 +796,14 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     person: provision.Person | None = None
     if (fresh and not args.offline) or args.sign_in:
         ask.say(
-            "Signing in through the browser: what cicd-init sets up in "
-            "Fabric and Entra is done as you."
+            "Signing in (the browser opens unless an earlier sign-in is "
+            "kept): what cicd-init sets up in Fabric and Entra is done as you."
         )
-        person = provision.sign_in()
-        ask.say(f"Signed in as {person.username}, tenant {person.tenant}.\n")
+        person = provision.sign_in(fresh=args.another_account)
+        ask.say(
+            f"Signed in as {person.username}, tenant {person.tenant} "
+            "(--another-account to sign in as someone else).\n"
+        )
     if not fresh:
         answers = existing(root, args.platform)
         config_text = (root / CONFIG_NAME).read_text(encoding="utf-8-sig")
