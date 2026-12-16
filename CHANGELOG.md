@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.2] - 2026-12-16
+
+### Fixed
+- `cicd-init` on Azure DevOps: a variable group or an environment that a
+  dropped connection left half set up is named in the message
+  (`Azure DevOps environment dev: not set up: ...`), instead of
+  `Azure DevOps dev: not set up`, and cicd-init says that each deploy of
+  its branch waits for a permission on it until it is set up. The
+  variable group and the environment are now separate steps: one failing
+  no longer skips the other.
+- A dropped connection to Azure DevOps is tried again for about two
+  minutes (7 tries, 5 s more of wait each time) instead of 30 s: a network
+  that drops one connection often drops a streak.
+- The next steps of `cicd-init` no longer list the variable groups,
+  environments and pipelines as work by hand when cicd-init set up part
+  of them: they say to run `pyfabricops cicd-init --sign-in` again.
+
+### Added
+- In a repository that has commits already, the next steps of `cicd-init`
+  list the files it wrote or updated and Git sees as changed, to commit
+  and push: the pipelines read them from the remote.
+
 ## [0.17.1] - 2026-12-16
 
 ### Fixed
@@ -1282,7 +1304,8 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.15.0...v0.16.0

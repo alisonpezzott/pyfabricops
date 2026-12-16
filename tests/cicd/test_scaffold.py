@@ -461,3 +461,41 @@ def test_azure_needs_a_remote_on_azure_repos_to_be_set_up(
     assert "Azure DevOps contoso/Sales/sales" in lines
     assert "Build Validation with sales-ci on main" in lines
     assert "spn as a member of contoso, with Basic access" in lines
+
+
+def test_azure_set_up_in_part_the_next_steps_say_to_run_again() -> None:
+    environments = parse(
+        "environments:\n"
+        "  dev: { workspace: D, branch: develop, gitConnected: true }\n"
+        "  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(
+        Answers("azure", False),
+        environments,
+        signed_in=True,
+        pushed=True,
+        ci_set=False,
+    )
+    assert not any("variable group per environment" in s for s in steps)
+    assert any("cicd-init --sign-in again" in s for s in steps)
+
+
+def test_files_written_in_a_repository_with_commits_are_to_commit() -> None:
+    environments = parse(
+        "environments:\n  prod: { workspace: P, branch: main }\n"
+    )
+    steps = next_steps(
+        Answers("azure", False),
+        environments,
+        signed_in=True,
+        pushed=True,
+        ci_set=True,
+        uncommitted=["azure-pipelines/ci.yml", "requirements.txt"],
+    )
+    commit = [s for s in steps if s.startswith("Commit and push")]
+    assert len(commit) == 1
+    assert "azure-pipelines/ci.yml, requirements.txt" in commit[0]
+    assert not any(
+        s.startswith("Commit and push")
+        for s in next_steps(Answers("azure", False), environments)
+    )

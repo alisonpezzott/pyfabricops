@@ -413,13 +413,18 @@ def next_steps(
     signed_in: bool = False,
     secrets_set: bool = False,
     pushed: bool = False,
-    ci_set: bool = False,
+    ci_set: bool | None = None,
+    uncommitted: Sequence[str] = (),
 ) -> list[str]:
     """
     What is left to do outside the repository, step by step: less once
     the sign-in has set up the service principal (``signed_in``), the
     secrets of the GitHub environments (``secrets_set``), the push of the
-    branches (``pushed``) and what Azure DevOps needs (``ci_set``).
+    branches (``pushed``) and what Azure DevOps needs (``ci_set``: True
+    when all of it, False when cicd-init set up part of it and said what
+    is left, None when it did not try). ``uncommitted`` are the files
+    cicd-init wrote in a repository with commits, that it leaves to you
+    to commit.
     """
     deployed = [e for e in environments if e.branches]
     names = ", ".join(e.name for e in deployed) or "none"
@@ -445,7 +450,13 @@ def next_steps(
                 "secrets FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET "
                 "of its service principal (Settings > Environments).",
             ]
-    elif not ci_set:
+    elif ci_set is False:
+        steps += [
+            "What cicd-init said above it could not set up on Azure DevOps: "
+            "run pyfabricops cicd-init --sign-in again, which keeps what is "
+            "done.",
+        ]
+    elif ci_set is None:
         steps += [
             "A variable group per environment, named fabric-<environment> "
             f"({', '.join(f'fabric-{e.name}' for e in deployed)}), with "
@@ -458,6 +469,12 @@ def next_steps(
             "azure-pipelines/ci.yml (Pipelines > New pipeline > Existing "
             "Azure Pipelines YAML file), the CI one as the Build Validation "
             "of each branch that deploys.",
+        ]
+    if uncommitted:
+        steps += [
+            f"Commit and push what cicd-init wrote ({', '.join(uncommitted)})"
+            ", through a pull request where the branch is protected: the "
+            "pipelines read it from the remote.",
         ]
     connected = next((e for e in environments if e.git_connected), None)
     if connected is not None:
@@ -768,22 +785,23 @@ def set_up_ci(
     repository: git_setup.GitPlan,
     environments: Sequence[Environment],
     say: Callable[[str], None] = print,
-) -> bool:
+) -> bool | None:
     """
     Set up the CI platform once the files are written and the branches
-    pushed; True when nothing is left to do there by hand.
+    pushed: on Azure DevOps True when nothing is left to do there, False
+    when something is, which it says; None when it set up none of it.
     """
     if platform == "github":
         if setup.github:
             github.protect(setup.github, environments, repository.pushed, say)
-        return False
+        return None
     project = (
         azure_devops.project_of(repository.remote)
         if repository.remote
         else None
     )
     if project is None:
-        return False
+        return None
     principal = setup.principal
     return azure_devops.set_up(
         project,
@@ -976,7 +994,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         and repository is not None
         and git_setup.push(repository, ask.say)
     )
-    ci_set = False
+    ci_set: bool | None = None
     if setup is not None and repository is not None and ready:
         ci_set = set_up_ci(
             answers.platform, setup, repository, environments, ask.say
@@ -993,6 +1011,9 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 ),
                 pushed=pushed,
                 ci_set=ci_set,
+                uncommitted=git_setup.changed(
+                    root, [c.path for c in planned if c.action != "keep"]
+                ),
             ),
             1,
         )

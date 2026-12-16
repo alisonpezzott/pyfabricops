@@ -61,9 +61,10 @@ PIPELINES = {
 
 
 # How many times a step is tried when the connection drops, and the wait
-# before each new try, in seconds, times its number.
-ATTEMPTS = 5
-WAIT = 3.0
+# before each new try, in seconds, times its number: about two minutes in
+# all, as a network that drops one connection often drops a streak.
+ATTEMPTS = 7
+WAIT = 5.0
 # What Azure DevOps answers when the connection dropped or it is busy.
 DROPPED = (502, 503, 504)
 AGAIN = (
@@ -564,6 +565,8 @@ def set_up(
     approved = {e.name for e in production(environments)}
     groups: dict[str, int] = {}
     targets: dict[str, int] = {}
+    # The environments a dropped or refused call left half set up.
+    failed: list[Environment] = []
     for e in deployed:
         secret = secrets.get(e.name)
         variables = (
@@ -579,18 +582,23 @@ def set_up(
             group_id, said = patiently(
                 lambda: variable_group(c, e.name, variables)
             )
-            say(f"Azure DevOps variable group fabric-{e.name}: {said}.")
-            if group_id is None:
-                complete = False
-            else:
-                groups[e.name] = group_id
+        except Refused as error:
+            group_id, said = None, f"not set up: {error}"
+            failed.append(e)
+        say(f"Azure DevOps variable group fabric-{e.name}: {said}.")
+        if group_id is None:
+            complete = False
+        else:
+            groups[e.name] = group_id
+        try:
             targets[e.name], said = patiently(
                 lambda: environment(c, e.name, e.name in approved)
             )
-            say(f"Azure DevOps environment {e.name}: {said}.")
         except Refused as error:
-            complete = False
-            say(f"Azure DevOps {e.name}: not set up: {error}.")
+            complete, said = False, f"not set up: {error}"
+            if e not in failed:
+                failed.append(e)
+        say(f"Azure DevOps environment {e.name}: {said}.")
     ids: dict[str, int] = {}
     for suffix, path in PIPELINES.items():
         try:
@@ -623,6 +631,13 @@ def set_up(
         except Refused as error:
             complete = False
             say(f"Azure DevOps: the deploy pipeline not authorized: {error}.")
+        for e in failed:
+            say(
+                f"Azure DevOps: until fabric-{e.name} and the environment "
+                f"{e.name} are set up, each deploy of "
+                f"{', '.join(e.branches)} waits for a permission on them: "
+                "run pyfabricops cicd-init --sign-in again."
+            )
     if "ci" in ids:
         for branch in protected_branches(environments):
             try:
