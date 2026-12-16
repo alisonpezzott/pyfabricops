@@ -27,6 +27,7 @@ from ..utils.exceptions import (
 )
 from ..utils.logging import get_logger
 from .scopes import (
+    AZURE_DEVOPS_SCOPE,
     FABRIC_SCOPE,
     GRAPH_SCOPE,
     POWERBI_SCOPE,
@@ -39,8 +40,11 @@ logger = get_logger(__name__)
 # Define what should be publicly exported from this module
 __all__ = ["set_auth_provider", "sign_in", "clear_token_cache"]
 
-# What a token is for: the Fabric, Power BI or Graph API, or OneLake.
-Audience: TypeAlias = Literal["fabric", "powerbi", "graph", "storage"]
+# What a token is for: the Fabric, Power BI, Graph or Azure DevOps API, or
+# OneLake.
+Audience: TypeAlias = Literal[
+    "fabric", "powerbi", "graph", "storage", "azuredevops"
+]
 
 # The scope a token of each audience is requested for.
 _SCOPES: dict[str, str] = {
@@ -48,6 +52,7 @@ _SCOPES: dict[str, str] = {
     "powerbi": POWERBI_SCOPE,
     "graph": GRAPH_SCOPE,
     "storage": STORAGE_SCOPE,
+    "azuredevops": AZURE_DEVOPS_SCOPE,
 }
 
 

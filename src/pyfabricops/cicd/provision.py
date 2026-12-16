@@ -355,18 +355,23 @@ def run(
     )
 
 
-def github_repository(root: Path) -> str | None:
-    """owner/name of the GitHub repository of origin, when gh can use it."""
+def github_repository(root: Path, remote: str | None = None) -> str | None:
+    """
+    owner/name of the GitHub repository of origin, or of ``remote`` when
+    origin is yet to be added, when gh can use it.
+    """
     gh = shutil.which("gh")
     if gh is None:
         return None
-    remote = run("git", "remote", "get-url", "origin", cwd=root)
-    if remote.returncode != 0:
-        return None
+    if remote is None:
+        found = run("git", "remote", "get-url", "origin", cwd=root)
+        if found.returncode != 0:
+            return None
+        remote = found.stdout
     from .git_connect import parse_remote
 
     try:
-        repository = parse_remote(remote.stdout)
+        repository = parse_remote(remote)
     except SystemExit:
         return None
     if repository.provider != "GitHub":
@@ -502,6 +507,8 @@ class Plan:
     github: str | None = None
     # The environments left out: of another tenant.
     elsewhere: list[str] = field(default_factory=list)
+    # The CI platform: github or azure; None, not said.
+    platform: str | None = None
 
     @property
     def environments(self) -> list[str]:
@@ -545,6 +552,12 @@ class Plan:
                 f"  set     FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET "
                 f"of the GitHub environments {', '.join(self.environments)} "
                 f"of {self.github}, those they do not have yet"
+            )
+        elif self.platform == "github" and not self.github:
+            lines.append(
+                "  skip    the secrets of the GitHub environments: they take "
+                "gh, installed and signed in (gh auth login), and a remote "
+                "origin on GitHub"
             )
         for environment in self.elsewhere:
             lines.append(
@@ -638,11 +651,13 @@ def plan(
     principal: str | None = None,
     interactive: bool = True,
     platform: str = "github",
+    remote: str | None = None,
 ) -> Plan:
     """
     What to set up for the environments of the tenant signed in to, asking
     what the answers do not say: the capacity of each workspace to create,
-    and the service principal.
+    and the service principal. ``remote`` is the URL of origin, when it is
+    yet to be added.
     """
     mine = [e for e in environments if e.tenant in (None, person.tenant)]
     elsewhere = [e.name for e in environments if e not in mine]
@@ -699,8 +714,11 @@ def plan(
         root=root,
         workspaces=workspaces,
         principal=found,
-        github=github_repository(root) if platform == "github" else None,
+        github=(
+            github_repository(root, remote) if platform == "github" else None
+        ),
         elsewhere=elsewhere,
+        platform=platform,
     )
 
 

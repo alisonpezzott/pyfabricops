@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-16
+
+### Added
+- `pyfabricops cicd-init` prepares Git once signed in: `git init` on
+  `main` when needed, the first commit of the files it writes only (any
+  other file is listed and left out), the branches of `environments.yml`
+  such as `develop`, the remote `origin` from the URL it asks for
+  (`--remote`, or `init.remote` in `--answers`), and the push of the
+  branches `origin` does not have yet.
+- On GitHub, `cicd-init` makes you the required reviewer of each
+  environment `main` deploys to, and protects `main` with a pull request
+  and the `check` of the CI. The branch of the workspace connected to Git
+  is left without a pull request rule, as Fabric commits to it.
+- On Azure DevOps, `cicd-init` sets up, with your sign-in, the variable
+  groups `fabric-<environment>`, the environments with an Exclusive Lock
+  and your Approval on those of `main`, the deploy and CI pipelines, the
+  deploy one allowed to use them, and Build Validation on `main`. The
+  service principal becomes a member of the organization, with Basic
+  access, and a Contributor of the project, as the source control
+  connection of Fabric reaches the repository with its credentials; a
+  member already keeps its access level.
+- The `azuredevops` audience of `pf.api_request` and of the token
+  providers, for the REST API of Azure DevOps; with it, `api_request`
+  takes an absolute URL of a host of Azure DevOps, such as
+  `vsaex.dev.azure.com`. `api_request` also takes `method="put"`.
+
+### Changed
+- The plan of `cicd-init` says when it skips the secrets of the GitHub
+  environments, for lack of `gh` or of a remote on GitHub, instead of
+  leaving them out silently.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added
@@ -1224,7 +1255,9 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.12.1...v0.14.0
 [0.12.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.12.0...v0.12.1

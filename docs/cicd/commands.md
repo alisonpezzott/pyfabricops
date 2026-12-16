@@ -38,8 +38,10 @@ for the platform, the workspace and branch of dev and prod, more
 environments, which one is connected to Git and whether there are Fabric
 Apps; the capacity of each workspace that does not exist yet; and the
 service principal of the pipelines, an existing one by its client ID, or
-blank to create one. It shows the files to write and what to set up in
-Fabric and Entra, and does it all once you confirm (see
+blank to create one; and, when the repository has no remote `origin`, the
+URL of the repository on GitHub or Azure Repos, which must exist already.
+It shows the files to write and what to do in Git, in Fabric and Entra and
+on the CI platform, and does it all once you confirm (see
 [Set up by cicd-init](setup.md#set-up-by-cicd-init)). In a repository
 that has `environments.yml`, it asks nothing and writes the pipelines
 again from it; `--sign-in` sets up its environments too.
@@ -54,11 +56,12 @@ pyfabricops cicd-init --answers answers.yml --yes # no question
 
 | Option | What it does |
 | :--- | :--- |
-| `--answers` | Takes the answers from a file: `environments.yml` as it should be, plus an `init:` mapping with `platform` (`github` or `azure`), `apps` (`true` or `false`) and, for the sign-in, `capacity` (of each workspace to create: a name, an ID, or `none` for Pro) and `servicePrincipal` (a client ID, or `new`). Refused when `environments.yml` exists. |
-| `--offline` | Writes the files only: no sign-in, nothing set up in Fabric or Entra, as before 0.16.0. |
+| `--answers` | Takes the answers from a file: `environments.yml` as it should be, plus an `init:` mapping with `platform` (`github` or `azure`), `apps` (`true` or `false`) and, for the sign-in, `capacity` (of each workspace to create: a name, an ID, or `none` for Pro), `servicePrincipal` (a client ID, or `new`) and `remote` (the URL of origin, when the repository has none). Refused when `environments.yml` exists. |
+| `--offline` | Writes the files only: no sign-in, no commit or push, nothing set up in Fabric, Entra or the CI platform, as before 0.16.0. |
 | `--sign-in` | In a repository that has `environments.yml`, signs in and sets up its environments too. |
 | `--capacity` | Signed in: the capacity of each workspace to create, by name or ID, or `none` for Pro, instead of asking. |
 | `--client-id` | Signed in: the client ID of the service principal of the pipelines, or `new` to create one, instead of asking. |
+| `--remote` | Signed in: the URL of the repository to add as `origin` and push to, when the repository has none, instead of asking. |
 | `--platform` | `github` or `azure`: the platform of an existing repository, when its pipelines do not tell it. |
 | `--requirement` | The pyfabricops line of `requirements.txt`. Default: `pyfabricops==` the installed version. |
 | `--dry-run` | Shows what it would write and set up, and does nothing. Signed in, it still reads the workspaces and capacities. |

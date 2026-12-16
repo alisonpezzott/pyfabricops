@@ -75,7 +75,9 @@ def plan_of(
         lambda name: "dev-id" if name == "Sales-DEV" else None,
     )
     monkeypatch.setattr(provision, "capacities", lambda: [F2])
-    monkeypatch.setattr(provision, "github_repository", lambda root: None)
+    monkeypatch.setattr(
+        provision, "github_repository", lambda root, remote=None: None
+    )
     return provision.plan(
         Replies(), ME, tmp_path, parse(CONFIG), interactive=False, **kwargs
     )

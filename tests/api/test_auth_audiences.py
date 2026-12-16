@@ -17,6 +17,7 @@ from pyfabricops.api.auth import (
     TokenManager,
 )
 from pyfabricops.api.scopes import (
+    AZURE_DEVOPS_SCOPE,
     FABRIC_SCOPE,
     GRAPH_SCOPE,
     POWERBI_SCOPE,
@@ -38,6 +39,7 @@ _CREDENTIALS = {
         ("powerbi", POWERBI_SCOPE),
         ("graph", GRAPH_SCOPE),
         ("storage", STORAGE_SCOPE),
+        ("azuredevops", AZURE_DEVOPS_SCOPE),
     ],
 )
 def test_each_audience_asks_for_its_scope(audience: str, scope: str) -> None:
@@ -270,3 +272,32 @@ def test_clearing_the_cache_forgets_the_sign_in(
         auth.sign_in()
     auth.clear_token_cache()
     assert manager.oauth_provider.load_record() is None
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "url"),
+    [
+        (
+            "/contoso/_apis/projects",
+            "https://dev.azure.com/contoso/_apis/projects",
+        ),
+        (
+            "https://vsaex.dev.azure.com/contoso/_apis/x",
+            "https://vsaex.dev.azure.com/contoso/_apis/x",
+        ),
+    ],
+)
+def test_azure_devops_takes_its_other_hosts(endpoint: str, url: str) -> None:
+    """An absolute URL of a host of Azure DevOps is called as it is."""
+    from pyfabricops.api import api
+
+    response = SimpleNamespace(
+        ok=True, status_code=200, content=b"{}", headers={}, json=dict
+    )
+    with (
+        patch.object(api, "_get_token", return_value={"access_token": "t"}),
+        patch.object(api, "_send", return_value=response) as send,
+    ):
+        api.api_request(endpoint, audience="azuredevops", method="put")
+    assert send.call_args.kwargs["url"] == url
+    assert send.call_args.kwargs["method"] == "PUT"

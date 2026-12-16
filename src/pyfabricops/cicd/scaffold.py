@@ -7,8 +7,11 @@ connected to Git, whether there are Fabric Apps) and writes
 ``environments.yml``, the pipelines and what goes with them, in an empty
 folder or a repository. With your sign-in it also sets up Fabric and
 Entra (see ``provision``): the workspaces that do not exist yet, the
-service principal and its access, ``.env.<environment>`` and the secrets
-of the CI. It shows all of it before doing anything::
+service principal and its access, ``.env.<environment>``; in Git (see
+``git_setup``): the first commit, the branches and the push to origin; and
+on the CI platform (see ``github`` and ``azure_devops``): the secrets,
+the environments and their approvals, the pipelines and the protection
+of the branches. It shows all of it before doing anything::
 
     pyfabricops cicd-init
     pyfabricops cicd-init --offline       # the files only, no sign-in
@@ -31,6 +34,7 @@ should be, plus an ``init`` mapping::
       apps: false               # Fabric Apps from Rayfin projects in apps/
       capacity: F2-Sales        # of each workspace to create; none: Pro
       servicePrincipal: new     # or the client ID of an existing one
+      remote: https://github.com/contoso/sales  # origin, when it has none
     environments:
       dev: { workspace: Sales-DEV, branch: develop, gitConnected: true }
       prod: { workspace: Sales-PRD, branch: main }
@@ -50,7 +54,7 @@ from typing import Any
 import yaml
 
 from .._version import __version__
-from . import provision
+from . import azure_devops, git_setup, github, provision
 from .config import (
     CONFIG_NAME,
     GUID,
@@ -111,6 +115,8 @@ class Answers:
     # None: asked.
     capacity: str | None = None
     principal: str | None = None
+    # The URL of origin, when the repository has none; None: asked.
+    remote: str | None = None
 
     @property
     def environments(self) -> dict[str, dict[str, Any]]:
@@ -406,11 +412,14 @@ def next_steps(
     *,
     signed_in: bool = False,
     secrets_set: bool = False,
+    pushed: bool = False,
+    ci_set: bool = False,
 ) -> list[str]:
     """
     What is left to do outside the repository, step by step: less once
-    the sign-in has set up the service principal (``signed_in``) and the
-    secrets of the GitHub environments (``secrets_set``).
+    the sign-in has set up the service principal (``signed_in``), the
+    secrets of the GitHub environments (``secrets_set``), the push of the
+    branches (``pushed``) and what Azure DevOps needs (``ci_set``).
     """
     deployed = [e for e in environments if e.branches]
     names = ", ".join(e.name for e in deployed) or "none"
@@ -436,7 +445,7 @@ def next_steps(
                 "secrets FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET "
                 "of its service principal (Settings > Environments).",
             ]
-    else:
+    elif not ci_set:
         steps += [
             "A variable group per environment, named fabric-<environment> "
             f"({', '.join(f'fabric-{e.name}' for e in deployed)}), with "
@@ -460,8 +469,9 @@ def next_steps(
             if answers.platform == "github"
             else ""
         )
+        if not pushed:
+            steps += [f"Push the repository, with main and {branch}."]
         steps += [
-            f"Push the repository, with main and {branch}.",
             f"Connect the workspace of {connected.name} to Git: pyfabricops "
             "git-connect. It signs you in through the browser, creates the "
             "source control connection, which you own, connects the "
@@ -471,7 +481,7 @@ def next_steps(
             "of the workspace. The service principal needs no more than "
             f"Contributor.{token}",
         ]
-    else:
+    elif not pushed:
         steps += ["Push the repository."]
     steps += [
         "For each semantic model that imports data, a shareable cloud "
@@ -628,7 +638,13 @@ def from_answers(text: str) -> Answers:
     init = loaded.pop("init", None) or {}
     if not isinstance(init, dict):
         raise SystemExit("init of the answers is not a mapping.")
-    unknown = set(init) - {"platform", "apps", "capacity", "servicePrincipal"}
+    unknown = set(init) - {
+        "platform",
+        "apps",
+        "capacity",
+        "servicePrincipal",
+        "remote",
+    }
     if unknown:
         raise SystemExit(f"init: unknown key {', '.join(sorted(unknown))}.")
     platform = init.get("platform", "github")
@@ -637,12 +653,14 @@ def from_answers(text: str) -> Answers:
     apps = bool(init.get("apps", bool(loaded.get("apps"))))
     capacity = init.get("capacity")
     principal = init.get("servicePrincipal")
+    remote = init.get("remote")
     return Answers(
         platform=platform,
         apps=apps,
         config=loaded,
         capacity=None if capacity is None else str(capacity),
         principal=None if principal is None else str(principal),
+        remote=None if remote is None else str(remote),
     )
 
 
@@ -721,6 +739,63 @@ def write(root: Path, planned: Sequence[Change]) -> None:
             stream.write(change.content)
 
 
+def ci_lines(
+    platform: str,
+    setup: provision.Plan | None,
+    repository: git_setup.GitPlan | None,
+    environments: Sequence[Environment],
+) -> list[str]:
+    """What the sign-in sets up on the CI platform, one action per line."""
+    if setup is None or repository is None:
+        return []
+    if platform == "github":
+        return github.lines(setup.github, environments) if setup.github else []
+    project = (
+        azure_devops.project_of(repository.remote)
+        if repository.remote
+        else None
+    )
+    if project is None:
+        return [
+            "  skip    Azure DevOps: it takes a remote origin on Azure Repos"
+        ]
+    return azure_devops.lines(project, environments, setup.principal.name)
+
+
+def set_up_ci(
+    platform: str,
+    setup: provision.Plan,
+    repository: git_setup.GitPlan,
+    environments: Sequence[Environment],
+    say: Callable[[str], None] = print,
+) -> bool:
+    """
+    Set up the CI platform once the files are written and the branches
+    pushed; True when nothing is left to do there by hand.
+    """
+    if platform == "github":
+        if setup.github:
+            github.protect(setup.github, environments, repository.pushed, say)
+        return False
+    project = (
+        azure_devops.project_of(repository.remote)
+        if repository.remote
+        else None
+    )
+    if project is None:
+        return False
+    principal = setup.principal
+    return azure_devops.set_up(
+        project,
+        environments,
+        tenant=setup.person.tenant,
+        client_id=principal.client_id,
+        secrets=principal.secrets,
+        say=say,
+        principal_id=principal.object_id,
+    )
+
+
 def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     """Write the files of the repository; 0 when written or nothing to do."""
     parser = argparse.ArgumentParser(
@@ -761,6 +836,12 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         help="signed in: the client ID of the service principal of the "
         "pipelines, or new to create one; default: asked "
         "(init.servicePrincipal of the answers)",
+    )
+    parser.add_argument(
+        "--remote",
+        help="signed in: the URL of the repository on GitHub or Azure Repos "
+        "to add as origin and push to, when the repository has no origin; "
+        "default: asked (init.remote of the answers)",
     )
     online = parser.add_mutually_exclusive_group()
     online.add_argument(
@@ -823,6 +904,18 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
 
     planned = changes(answers, root, args.requirement, config_text)
     environments = parse(config_text or render(answers.config))
+    repository = (
+        git_setup.plan(
+            ask,
+            root,
+            environments,
+            platform=answers.platform,
+            remote=args.remote or answers.remote,
+            interactive=not args.yes,
+        )
+        if person is not None
+        else None
+    )
     setup = (
         provision.plan(
             ask,
@@ -833,16 +926,27 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             principal=args.client_id or answers.principal,
             interactive=not args.yes,
             platform=answers.platform,
+            remote=repository.remote if repository else None,
         )
         if person is not None
         else None
     )
+    ci = ci_lines(answers.platform, setup, repository, environments)
     ask.say("")
     for change in planned:
         ask.say(f"  {change.action:<7} {change.path}")
+    if repository is not None:
+        ask.say("\nIn Git:")
+        for line in repository.lines():
+            ask.say(line)
     if setup is not None:
         ask.say(f"\nIn Fabric and Entra, as {setup.person.username}:")
         for line in setup.lines():
+            ask.say(line)
+    if ci:
+        where = "GitHub" if answers.platform == "github" else "Azure DevOps"
+        ask.say(f"\nOn {where}:")
+        for line in ci:
             ask.say(line)
     legacy = [path for path in LEGACY if (root / path).exists()]
     if legacy:
@@ -863,7 +967,20 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     # The files first: the .gitignore that keeps .env.<environment> out of
     # Git is among them.
     write(root, planned)
+    ready = repository is not None and git_setup.prepare(
+        repository, [c.path for c in planned], ask.say
+    )
     code = provision.apply(setup, ask.say) if setup is not None else 0
+    pushed = (
+        ready
+        and repository is not None
+        and git_setup.push(repository, ask.say)
+    )
+    ci_set = False
+    if setup is not None and repository is not None and ready:
+        ci_set = set_up_ci(
+            answers.platform, setup, repository, environments, ask.say
+        )
     steps = "\n".join(
         f"{n}. {step}"
         for n, step in enumerate(
@@ -874,6 +991,8 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 secrets_set=bool(
                     setup and setup.github and setup.principal.secrets
                 ),
+                pushed=pushed,
+                ci_set=ci_set,
             ),
             1,
         )

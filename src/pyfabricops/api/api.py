@@ -13,7 +13,7 @@ from ..utils.exceptions import (
 )
 from ..utils.logging import get_logger
 from .auth import _get_token
-from .scopes import FABRIC_API, GRAPH_API, POWERBI_API
+from .scopes import AZURE_DEVOPS_API, FABRIC_API, GRAPH_API, POWERBI_API
 
 logger = get_logger(__name__)
 
@@ -245,6 +245,10 @@ def _transient_wait(attempt: int, headers: Mapping[str, str] | None) -> float:
     return _TRANSIENT_BASE_WAIT_SECONDS * 2 ** (attempt - 1)
 
 
+# The hosts of the API of Azure DevOps Services, which take its token.
+_AZURE_DEVOPS_HOST = re.compile(r"^https://([a-z]+\.)?dev\.azure\.com/")
+
+
 def _base_api(
     endpoint: str,
     *,
@@ -252,9 +256,9 @@ def _base_api(
     payload: dict | None = None,
     data: dict | None = None,
     params: dict | None = None,
-    audience: Literal["fabric", "powerbi", "graph"] = "fabric",
+    audience: Literal["fabric", "powerbi", "graph", "azuredevops"] = "fabric",
     credential_type: Literal["spn", "user"] | None = None,
-    method: Literal["get", "post", "patch", "delete"] = "get",
+    method: Literal["get", "post", "put", "patch", "delete"] = "get",
     return_raw: bool = False,
     retry_transient: bool = False,
     **kwargs,
@@ -265,13 +269,20 @@ def _base_api(
     # Base URL selection based on audience
     if audience == "graph":
         base_url = GRAPH_API
+    elif audience == "azuredevops":
+        base_url = AZURE_DEVOPS_API
     elif audience == "fabric":
         base_url = FABRIC_API
     else:
         base_url = POWERBI_API
 
     # Construct the full URL
-    url = f"{base_url}{endpoint}"
+    # Azure DevOps serves some of its API on other hosts of the same
+    # resource, such as vsaex.dev.azure.com: an absolute URL of one.
+    if audience == "azuredevops" and _AZURE_DEVOPS_HOST.match(endpoint):
+        url = endpoint
+    else:
+        url = f"{base_url}{endpoint}"
 
     # Append parameters if provided (supports dict now)
     if params:
@@ -591,9 +602,9 @@ def api_request(
     payload: dict | None = ...,
     data: dict | None = ...,
     params: dict | None = ...,
-    audience: Literal["fabric", "powerbi", "graph"] = ...,
+    audience: Literal["fabric", "powerbi", "graph", "azuredevops"] = ...,
     credential_type: Literal["spn", "user"] | None = ...,
-    method: Literal["get", "post", "patch", "delete"] = ...,
+    method: Literal["get", "post", "put", "patch", "delete"] = ...,
     support_pagination: bool | None = ...,
     support_lro: bool | None = ...,
     return_raw: bool = ...,
@@ -611,9 +622,9 @@ def api_request(
     payload: dict | None = ...,
     data: dict | None = ...,
     params: dict | None = ...,
-    audience: Literal["fabric", "powerbi", "graph"] = ...,
+    audience: Literal["fabric", "powerbi", "graph", "azuredevops"] = ...,
     credential_type: Literal["spn", "user"] | None = ...,
-    method: Literal["get", "post", "patch", "delete"] = ...,
+    method: Literal["get", "post", "put", "patch", "delete"] = ...,
     support_pagination: bool | None = ...,
     support_lro: bool | None = ...,
     return_raw: bool = ...,
@@ -630,9 +641,9 @@ def api_request(
     payload: dict | None = None,
     data: dict | None = None,
     params: dict | None = None,
-    audience: Literal["fabric", "powerbi", "graph"] = "fabric",
+    audience: Literal["fabric", "powerbi", "graph", "azuredevops"] = "fabric",
     credential_type: Literal["spn", "user"] | None = None,
-    method: Literal["get", "post", "patch", "delete"] = "get",
+    method: Literal["get", "post", "put", "patch", "delete"] = "get",
     support_pagination: bool | None = False,
     support_lro: bool | None = False,
     return_raw: bool = False,
@@ -656,9 +667,9 @@ def api_request(
         payload (Optional[dict]): The JSON payload to send with the request. Defaults to None.
         data (Optional[dict]): The data to send with the request. Defaults to None.
         params (Optional[dict]): Query parameters to append to the URL. Defaults to None.
-        audience (Literal["fabric", "powerbi", "graph"]): The API audience to target. Defaults to "fabric".
+        audience (Literal["fabric", "powerbi", "graph", "azuredevops"]): The API audience to target. Defaults to "fabric".
         credential_type (Literal["spn", "user"]): The type of credentials to use for authentication. Defaults to "spn".
-        method (Literal["get", "post", "patch", "delete"]): The HTTP method to use for the request. Defaults to "get".
+        method (Literal["get", "post", "put", "patch", "delete"]): The HTTP method to use for the request. Defaults to "get".
         support_pagination (bool, optional): Follow continuation tokens and return every page. Defaults to False.
         support_lro (bool, optional): Poll a `202 Accepted` long-running operation until it finishes. Defaults to False.
         return_raw (bool, optional): If True, returns the raw response object. Defaults to False.
