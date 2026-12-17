@@ -262,6 +262,23 @@ def bind(app: App, profile: str, models: Models) -> None:
     print(f"{app.name}: bound {', '.join(models)} (profile {profile}).")
 
 
+def outcome_of(output: str) -> dict[str, Any]:
+    """
+    The JSON object Rayfin writes last with --output json or --json, or {}.
+    Rayfin can write lines before it on the same stream, such as "[rayfin]
+    using ambient token from RAYFIN_TOKEN" when signed in with a token.
+    """
+    lines = output.strip().splitlines()
+    for start in reversed(range(len(lines))):
+        if not lines[start].lstrip().startswith("{"):
+            continue
+        with contextlib.suppress(json.JSONDecodeError):
+            found = json.loads("\n".join(lines[start:]))
+            if isinstance(found, dict):
+                return found
+    return {}
+
+
 def signed_in(workspace_id: str) -> dict[str, str]:
     """
     What signs a Rayfin command in as the service principal: a new access
@@ -307,10 +324,7 @@ def up(
         )
     finally:
         rayfin_yml.write_bytes(original)
-    outcome: dict[str, Any] = {}
-    # The last line of the output is the JSON outcome, when there is one.
-    with contextlib.suppress(IndexError, json.JSONDecodeError):
-        outcome = json.loads(result.stdout.strip().splitlines()[-1])
+    outcome = outcome_of(result.stdout)
     if result.returncode != 0 or outcome.get("status") != "success":
         message = outcome.get("error") or result.stdout + result.stderr
         print(hide(str(message)).strip(), file=sys.stderr)
@@ -320,26 +334,25 @@ def up(
     print(f"{app.name}: deployed {app.item}.")
 
 
-def status(app: App, workspace_id: str) -> None:
+def status(app: App, workspace_id: str, models: Models | None = None) -> None:
     """
     Exit when the endpoint of the app does not answer 200, with what
     stopped the check: rayfin up status --json writes nothing when it
-    cannot check, such as when it finds no deployment of the workspace, so
-    it is asked again, in words, for its own message.
+    cannot check, such as when it finds no deployment of the workspace or a
+    variable of rayfin.yml is not set, so it is asked again, in words, for
+    its own message. It reads rayfin.yml as rayfin up does, so it is given
+    the same variables of the semantic models.
     """
+    extra = {**signed_in(workspace_id), **model_variables(models or {})}
     result = npx(
         app,
         "rayfin",
         "up",
         "status",
         "--json",
-        extra=signed_in(workspace_id),
+        extra=extra,
     )
-    outcome: Any = {}
-    with contextlib.suppress(json.JSONDecodeError):
-        outcome = json.loads(result.stdout)
-    if not isinstance(outcome, dict):
-        outcome = {}
+    outcome = outcome_of(result.stdout)
     health = outcome.get("endpointHealth") or {}
     if health.get("httpStatus") == 200:
         print(f"{app.name}: endpoint check 200.")
@@ -359,7 +372,7 @@ def status(app: App, workspace_id: str) -> None:
             "up",
             "status",
             "--verbose",
-            extra=signed_in(workspace_id),
+            extra=extra,
         )
         said = hide(again.stdout + again.stderr).strip()
         if said:
@@ -476,5 +489,5 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         if args.bind_only:
             continue
         up(app, workspace_id, args.force, models)
-        status(app, workspace_id)
+        status(app, workspace_id, models)
     return 0

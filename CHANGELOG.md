@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.1] - 2026-12-17
+
+### Fixed
+- `deploy-app` read no answer from `rayfin up status` when signed in with
+  a token, as Rayfin writes `[rayfin] using ambient token from
+  RAYFIN_TOKEN` before its JSON, so every deployment of an app failed its
+  endpoint check after deploying it. The JSON is read after any line
+  before it, for `rayfin up` too.
+- `rayfin up status` gets the variables of the semantic models of the app
+  (`<ALIAS>_WORKSPACE_ID`, `<ALIAS>_ITEM_ID`) as `rayfin up` does: it reads
+  `rayfin.yml` too, and stopped on a variable not set.
+- An update from Git whose new commits change no item of the workspace,
+  only `apps/` or the pipelines, says so instead of listing 0 items, and
+  `--reconcile` no longer fails on it.
+
 ## [0.18.0] - 2026-12-17
 
 ### Added
@@ -1345,7 +1360,8 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...v0.17.1
