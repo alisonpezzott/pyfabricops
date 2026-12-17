@@ -1310,10 +1310,18 @@ def update_from_git(
     if remote and remote == head:
         print(f"{environment} is up to date with its branch.")
         return 0
-    print(f"An update from Git brings {len(incoming)} item(s):")
-    print("\n".join(f"  {c.describe(c.remote)}" for c in incoming))
+    if incoming:
+        print(f"An update from Git brings {len(incoming)} item(s):")
+        print("\n".join(f"  {c.describe(c.remote)}" for c in incoming))
+    else:
+        # The new commits changed files outside the folder of the workspace
+        # only, such as apps/ or the pipelines: no item differs.
+        print(
+            "An update from Git brings no item: the new commits change none "
+            "of the workspace's."
+        )
     if not apply:
-        return 1 if strict else 0
+        return 1 if strict and incoming else 0
     updated = pf.api_request(
         f"/workspaces/{workspace_id}/git/updateFromGit",
         method="post",

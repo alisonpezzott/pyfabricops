@@ -282,3 +282,15 @@ def test_reconcile_still_fails_on_a_change_not_committed(
     assert update_from_git("ws", "dev", apply=False, strict=True) == 1
     # --plan only tells.
     assert update_from_git("ws", "dev", apply=False, strict=False) == 0
+
+
+def test_commits_outside_the_workspace_bring_no_item(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A commit of apps/ or the pipelines only: the workspace is behind its
+    # branch, but no item differs.
+    calls = git(monkeypatch, HEAD, [])
+    assert update_from_git("ws", "dev", apply=False, strict=True) == 0
+    assert "brings no item" in capsys.readouterr().out
+    assert update_from_git("ws", "dev", apply=True, strict=True) == 0
+    assert calls[-1].endswith("/git/updateFromGit")

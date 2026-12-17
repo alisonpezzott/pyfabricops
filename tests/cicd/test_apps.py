@@ -119,6 +119,30 @@ def test_rayfin_up_gets_the_ids_of_each_model_as_variables(
     assert environment["TESTE_ITEM_ID"] == DEV_MODEL
 
 
+def test_rayfin_up_status_gets_the_same_variables(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # rayfin up status reads rayfin.yml too, and stops, without a word in
+    # --json, on a variable it references that is not set.
+    calls: list[dict[str, Any]] = []
+
+    def fake_run(args: list[str], **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout='{"endpointHealth": {"httpStatus": 200}}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    deploy_app.status(app, "ws", models={"teste": (DEV_WS, DEV_MODEL)})
+
+    environment = calls[0]["env"]
+    assert environment["TESTE_WORKSPACE_ID"] == DEV_WS
+    assert environment["TESTE_ITEM_ID"] == DEV_MODEL
+
+
 def test_an_app_with_rayfin_connectors_needs_no_fabric_app_data(
     app: App,
     monkeypatch: pytest.MonkeyPatch,
@@ -208,6 +232,41 @@ def test_a_healthy_endpoint_passes(
         ),
     )
     deploy_app.status(app, "ws")
+
+
+def test_a_healthy_endpoint_passes_after_the_token_notice(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Signed in with RAYFIN_TOKEN, Rayfin writes a line before the JSON.
+    answer = (
+        "[rayfin] using ambient token from RAYFIN_TOKEN\n"
+        '{"deployed": true, "endpointHealth": {"httpStatus": 200}}\n'
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 0, stdout=answer, stderr=""
+        ),
+    )
+    deploy_app.status(app, "ws")
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ('{"status": "success"}', {"status": "success"}),
+        ('notice\n{"status": "success"}\n', {"status": "success"}),
+        ('notice\n{\n  "a": {\n    "b": 1\n  }\n}\n', {"a": {"b": 1}}),
+        ("Project has not been deployed\n", {}),
+        ("", {}),
+        ("[1, 2]", {}),
+    ],
+)
+def test_the_outcome_is_the_last_json_object(
+    output: str, expected: dict[str, Any]
+) -> None:
+    assert deploy_app.outcome_of(output) == expected
 
 
 def test_a_silent_status_is_asked_again_in_words(
