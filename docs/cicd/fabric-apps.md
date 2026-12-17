@@ -1,8 +1,10 @@
 # Fabric Apps
 
 A [Fabric App](https://learn.microsoft.com/fabric/apps/) goes one of two
-ways. Pick one for each app: the same app in `fabric-workspace/` and in
-`apps/` would be deployed twice.
+ways: from the definition Fabric Git integration writes, or from its Rayfin
+project in `apps/`. An app of `apps/` that dev committed too is deployed
+by `deploy-app` alone (see
+[In the workspace connected to Git](#in-the-workspace-connected-to-git)).
 
 ## From the workspace connected to Git (no Node)
 
@@ -47,13 +49,14 @@ builds it for each one:
 
 1. looks up the workspace of the app and the semantic models it reads, by
    name, so the repository holds no ID of the tenant;
-2. binds the app to those models: a `dataapp`-style app reads semantic
-   models through `@microsoft/fabric-app-data`, which writes their IDs into
-   the bundle at build time, so each environment gets its own build;
+2. binds the app to those models (see
+   [Semantic models of an app](#semantic-models-of-an-app));
 3. runs `rayfin up --workspace-id <id> --item-name <item> --yes`, which
    builds the app, syncs its settings, applies the database schema and
    uploads the bundle; `--yes` reuses the app of that name;
-4. checks the deployed endpoint (`rayfin up status`, HTTP 200).
+4. checks the deployed endpoint (`rayfin up status`, HTTP 200). When the
+   check gets no answer, it prints what `rayfin up status --verbose` says,
+   as `--json` writes nothing when it cannot check.
 
 The Rayfin CLI gets an access token of the service principal in
 `RAYFIN_TOKEN`, never its secret: no `rayfin login`, no secret on a command
@@ -87,6 +90,41 @@ pyfabricops deploy-app --environment dev
 pyfabricops deploy-app --environment dev --apps sales
 ```
 
+### Semantic models of an app
+
+An app reads a semantic model one of two ways, and `deploy-app` gives each
+environment its own model either way, by the alias of `semanticModels`:
+
+- **Through a Rayfin connector**, as the Universal App of
+  `npm create @microsoft/rayfin` does (`rayfin connector add --type
+  fabric-semanticmodel --name sales ...`). The connector lives in
+  `rayfin/rayfin.yml`, and the browser sends only its name: write its
+  workspace and item as variables, named after the alias, which
+  `deploy-app` gives `rayfin up` in each environment:
+
+  ```yaml
+  connectors:
+    - name: sales
+      type: fabric-semanticmodel
+      config:
+        workspaceId: ${SALES_WORKSPACE_ID}
+        itemId: ${SALES_ITEM_ID}
+  ```
+
+  An alias such as `sm-teste` gives `SM_TESTE_WORKSPACE_ID` and
+  `SM_TESTE_ITEM_ID`. `rayfin connector add` writes the IDs of the model it
+  was given: replace them, and put the values of dev in `rayfin/.env`,
+  which Git ignores, for `rayfin dev` and `rayfin connector` on your
+  machine. A connector of a bound alias that still names its IDs stops the
+  run, in the CI of each pull request too, as the model of each environment
+  would not reach it; one of no bound alias reads the same model in every
+  environment, and the run says so.
+- **Through `@microsoft/fabric-app-data`**, as the `dataapp` template does:
+  `deploy-app` writes the IDs into `fabric.yaml` and the generated config,
+  so they go into the bundle at build time, and each environment gets its
+  own build. An app is read this way when it has `fabric.yaml` or depends
+  on that package.
+
 ### Schema changes
 
 The SQL database of an app gets its schema from the entities of
@@ -94,6 +132,20 @@ The SQL database of an app gets its schema from the entities of
 loses data, such as dropping a column, fails the deployment; to apply it
 on purpose, run the deploy pipeline by hand with *force*, or
 `pyfabricops deploy-app --environment dev --force` locally.
+
+### In the workspace connected to Git
+
+dev is often the workspace connected to Git, and deploy-app deploys an app
+of `apps/` to it like to any other. Fabric Git integration sees that app
+as an item of the workspace, not committed: the run of `develop` says so,
+and does not count it as a change of the workspace. Commit it, or not:
+
+- not committed, it stays an uncommitted item in **Source control**;
+- committed, `fabric-workspace/<item>.AppBackend/` holds the build of dev
+  at the time of the commit. `pyfabricops deploy` leaves that app to
+  `deploy-app` in every environment that lists it, as sending the
+  definition would undo the build `deploy-app` sent. Do not delete the
+  folder later: the next update of dev from Git would delete the app.
 
 ## Only the owner deploys an app
 

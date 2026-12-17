@@ -7,11 +7,17 @@ pipeline, for each app of the environment whose folder holds an app:
 
 1. looks up the workspace of the app and the semantic models it reads, by
    name, with the service principal of .env or of the pipeline;
-2. binds the app to those models (``fabric-app-data``: the IDs go into the
-   bundle at build time, so each environment gets its own build);
+2. binds the app to those models: an app that reads them through
+   ``fabric-app-data`` gets their IDs in the bundle at build time, so each
+   environment gets its own build; an app that reads them through Rayfin
+   connectors gets them as environment variables of ``rayfin up``,
+   ``<ALIAS>_WORKSPACE_ID`` and ``<ALIAS>_ITEM_ID``, which its rayfin.yml
+   names in the connector of that alias (``workspaceId:
+   ${SALES_WORKSPACE_ID}``);
 3. runs ``rayfin up`` with an access token of the service principal in
    RAYFIN_TOKEN, which builds, applies the schema and uploads the bundle;
-4. checks the deployed endpoint.
+4. checks the deployed endpoint, and prints what ``rayfin up status`` says
+   when it gives no answer.
 
 ::
 
@@ -33,11 +39,14 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+import yaml
 
 from .config import App, Environment, read_all, read_environment
 from .credentials import (
@@ -133,11 +142,105 @@ def resolve(app: App) -> tuple[str, dict[str, tuple[str, str]]]:
     return str(workspace_id), models
 
 
+def variables(alias: str) -> tuple[str, str]:
+    """
+    The environment variables that give a Rayfin connector the workspace
+    and the item of the model of an alias: SALES_WORKSPACE_ID and
+    SALES_ITEM_ID for sales, any character but a letter or a digit as _.
+    """
+    name = re.sub(r"[^0-9A-Za-z]+", "_", alias).strip("_").upper()
+    return f"{name}_WORKSPACE_ID", f"{name}_ITEM_ID"
+
+
+def model_variables(models: Models) -> dict[str, str]:
+    """The workspace and item IDs of each alias, by environment variable."""
+    found: dict[str, str] = {}
+    for alias, (workspace_id, model_id) in models.items():
+        workspace_variable, item_variable = variables(alias)
+        found[workspace_variable] = workspace_id
+        found[item_variable] = model_id
+    return found
+
+
+def uses_fabric_app_data(app: App) -> bool:
+    """
+    Whether the app reads its semantic models through fabric-app-data, as
+    the dataapp template does: it has fabric.yaml, or a package.json of it
+    depends on @microsoft/fabric-app-data. Otherwise it reads them through
+    Rayfin connectors, as the Universal App does.
+    """
+    if (app.folder / "fabric.yaml").is_file():
+        return True
+    manifests = [app.folder / "package.json"]
+    manifests += sorted(app.folder.glob("packages/*/package.json"))
+    for manifest in manifests:
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            content = json.loads(manifest.read_text(encoding="utf-8"))
+            for key in ("dependencies", "devDependencies"):
+                if "@microsoft/fabric-app-data" in (content.get(key) or {}):
+                    return True
+    return False
+
+
+def connectors(app: App) -> list[dict[str, Any]]:
+    """The connectors of the rayfin.yml of the app, as it declares them."""
+    path = app.folder / "rayfin" / "rayfin.yml"
+    try:
+        content = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    found = content.get("connectors") if isinstance(content, dict) else None
+    return [c for c in found or [] if isinstance(c, dict)]
+
+
+def check_connectors(app: App, models: Models) -> None:
+    """
+    Exit when a connector of a bound alias names its workspace or its item
+    in rayfin.yml, as the IDs of the environment would not reach it; say
+    so of a semantic model connector of no bound alias, which reads the
+    same model in every environment.
+    """
+    for connector in connectors(app):
+        name = str(connector.get("name") or "")
+        config = connector.get("config") or {}
+        given = [
+            key
+            for key in ("workspaceId", "itemId")
+            if "${" not in str(config.get(key, "${}"))
+        ]
+        if not given:
+            continue
+        workspace_variable, item_variable = variables(name)
+        if name in models:
+            raise SystemExit(
+                f"{app.name}: the connector {name} of rayfin.yml names its "
+                f"{' and '.join(given)}, so the semantic model of each "
+                f"environment would not reach it. Write workspaceId: "
+                f"${{{workspace_variable}}} and itemId: ${{{item_variable}}} "
+                "in its config."
+            )
+        if connector.get("type") == "fabric-semanticmodel":
+            print(
+                f"{app.name}: the connector {name} names its "
+                f"{' and '.join(given)} in rayfin.yml, and no environment "
+                "binds it: every environment reads that same model."
+            )
+
+
 def bind(app: App, profile: str, models: Models) -> None:
     """Write the profile of fabric.yaml and regenerate the TS config."""
     if not models:
         # An app that reads no semantic model has no fabric-app-data.
         print(f"{app.name}: no semantic model to bind.")
+        return
+    if not uses_fabric_app_data(app):
+        names = ", ".join(
+            f"{alias} ({', '.join(variables(alias))})" for alias in models
+        )
+        print(
+            f"{app.name}: reads {names} through Rayfin connectors, given to "
+            "rayfin up."
+        )
         return
     if not (app.folder / "fabric.yaml").is_file():
         run(app, "fabric-app-data", "init")
@@ -171,7 +274,9 @@ def signed_in(workspace_id: str) -> dict[str, str]:
     }
 
 
-def up(app: App, workspace_id: str, force: bool) -> None:
+def up(
+    app: App, workspace_id: str, force: bool, models: Models | None = None
+) -> None:
     """Run rayfin up; exit with Rayfin's own message when it fails."""
     args = [
         "rayfin",
@@ -192,7 +297,14 @@ def up(app: App, workspace_id: str, force: bool) -> None:
     rayfin_yml = app.folder / "rayfin" / "rayfin.yml"
     original = rayfin_yml.read_bytes()
     try:
-        result = npx(app, *args, extra=signed_in(workspace_id))
+        result = npx(
+            app,
+            *args,
+            extra={
+                **signed_in(workspace_id),
+                **model_variables(models or {}),
+            },
+        )
     finally:
         rayfin_yml.write_bytes(original)
     outcome: dict[str, Any] = {}
@@ -209,7 +321,12 @@ def up(app: App, workspace_id: str, force: bool) -> None:
 
 
 def status(app: App, workspace_id: str) -> None:
-    """Exit when the endpoint of the app does not answer 200."""
+    """
+    Exit when the endpoint of the app does not answer 200, with what
+    stopped the check: rayfin up status --json writes nothing when it
+    cannot check, such as when it finds no deployment of the workspace, so
+    it is asked again, in words, for its own message.
+    """
     result = npx(
         app,
         "rayfin",
@@ -218,14 +335,40 @@ def status(app: App, workspace_id: str) -> None:
         "--json",
         extra=signed_in(workspace_id),
     )
-    try:
-        health = json.loads(result.stdout).get("endpointHealth") or {}
-    except json.JSONDecodeError:
-        health = {}
-    if health.get("httpStatus") != 200:
-        error = health.get("error") or health.get("errorCode") or "no answer"
-        raise SystemExit(f"{app.name}: endpoint check failed: {hide(error)}.")
-    print(f"{app.name}: endpoint check 200.")
+    outcome: Any = {}
+    with contextlib.suppress(json.JSONDecodeError):
+        outcome = json.loads(result.stdout)
+    if not isinstance(outcome, dict):
+        outcome = {}
+    health = outcome.get("endpointHealth") or {}
+    if health.get("httpStatus") == 200:
+        print(f"{app.name}: endpoint check 200.")
+        return
+    failure = outcome.get("error")
+    if isinstance(failure, dict):
+        failure = failure.get("message") or failure.get("code")
+    error = health.get("error") or health.get("errorCode") or failure
+    if not error and health.get("httpStatus"):
+        error = f"HTTP {health['httpStatus']}"
+    if not error and outcome.get("authenticated") is False:
+        error = "rayfin up status could not sign in with the token"
+    if not error:
+        again = npx(
+            app,
+            "rayfin",
+            "up",
+            "status",
+            "--verbose",
+            extra=signed_in(workspace_id),
+        )
+        said = hide(again.stdout + again.stderr).strip()
+        if said:
+            print(f"{app.name}: rayfin up status says:", file=sys.stderr)
+            print("\n".join(said.splitlines()[-40:]), file=sys.stderr)
+        error = (
+            "rayfin up status gave no endpoint health (above, what it says)"
+        )
+    raise SystemExit(f"{app.name}: endpoint check failed: {hide(str(error))}.")
 
 
 def chosen(environment: Environment, names: str | None) -> list[App]:
@@ -316,6 +459,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 alias: (PLACEHOLDER, PLACEHOLDER)
                 for alias in app.semantic_models
             }
+            check_connectors(app, placeholders)
             bind(app, "ci", placeholders)
         return 0
     environment = read_environment(args.environment)
@@ -327,9 +471,10 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     check_tenant(environment)
     for app in apps:
         workspace_id, models = resolve(app)
+        check_connectors(app, models)
         bind(app, environment.name, models)
         if args.bind_only:
             continue
-        up(app, workspace_id, args.force)
+        up(app, workspace_id, args.force, models)
         status(app, workspace_id)
     return 0

@@ -39,12 +39,21 @@ deploys no item through the item API:
 
 - a workspace already on the commit of `develop` is left alone, as after a
   commit made from the workspace itself, which also triggers the pipeline;
-- a workspace with changes not committed yet is not updated, as the update
-  would discard them: the run fails and names them, to be committed or
-  undone in **Source control**;
+- changes not committed yet are named, and do not fail the run: an update
+  touches only the items the new commits changed, so a change to another
+  item stays in the workspace as it is, still to commit;
+- an item changed both in the workspace and in `develop` is a conflict,
+  which the update would resolve for Git, discarding the change of the
+  workspace: the run fails and names it, to be committed or undone in
+  **Source control**;
 - otherwise it is updated to the commit of `develop`, and the run waits.
   When the commits since touch no item, the update only moves the
   workspace to the commit.
+
+A Fabric App of `apps/` that `pyfabricops deploy-app` made in the workspace
+is no change of the workspace: Source control shows it as not committed,
+and the run says so and leaves it out (see
+[Fabric Apps](fabric-apps.md#in-the-workspace-connected-to-git)).
 
 `--plan` tells what an update would bring; `--reconcile` fails when the
 workspace is not on the commit of its branch, or has changes not committed.

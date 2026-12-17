@@ -73,7 +73,7 @@ steps:
     displayName: Restore the npm cache
     condition: and(succeeded(), ne(variables.APPS, ''))
     inputs:
-      key: 'npm | "$(Agent.OS)" | apps/*/package-lock.json'
+      key: 'npm | "$(Agent.OS)" | apps/**/package-lock.json'
       path: $(npm_config_cache)
 
   # src/fabric.generated.ts is gitignored; the tests and the build of an app

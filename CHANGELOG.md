@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-17
+
+### Added
+- `deploy-app` binds the semantic models of an app that reads them through
+  Rayfin connectors, as the Universal App does, not only through
+  `@microsoft/fabric-app-data`: each alias of `semanticModels` gives
+  `rayfin up` the environment variables `<ALIAS>_WORKSPACE_ID` and
+  `<ALIAS>_ITEM_ID`, which the connector names in `rayfin.yml`
+  (`workspaceId: ${SALES_WORKSPACE_ID}`). An app with no `fabric.yaml` and
+  no dependency on `@microsoft/fabric-app-data` no longer runs
+  `fabric-app-data`. A connector of a bound alias that still names its IDs
+  stops the run, in the CI of each pull request too, as the model of each
+  environment would not reach it; one of no bound alias reads the same
+  model in every environment, and the run says so.
+
+### Fixed
+- Azure DevOps pipelines: the npm cache key `apps/*/package-lock.json`
+  never matched, as Cache@2 lists a pattern's files recursively only when
+  it holds `**`, so the *Restore the npm cache* step failed in every
+  repository with an app. It is `apps/**/package-lock.json`. Run
+  `pyfabricops cicd-init` again to rewrite the pipelines.
+- A run of the environment connected to Git no longer fails on a change
+  not committed in the workspace. A workspace already on the commit of its
+  branch is left alone, its changes named. An update touches only the
+  items the new commits changed, so the changes of other items stay as
+  they are, named; only an item changed both in the workspace and in Git,
+  whose change the update would discard, fails the run. `--reconcile`
+  still fails on a change not committed.
+- A Fabric App of `apps/` that `deploy-app` made in the workspace
+  connected to Git, which Source control shows as not committed, is no
+  change of the workspace: the run says so and leaves it out.
+- An app of `apps/` that the workspace connected to Git committed too is
+  left to `deploy-app` by `pyfabricops deploy` in every environment that
+  lists it. Its definition, the build of dev when it was committed, used
+  to be sent on every run and undid the build `deploy-app` sent.
+- `deploy-app`: an endpoint check with no answer prints what
+  `rayfin up status --verbose` says, as `--json` writes nothing when it
+  cannot check, such as when it finds no deployment of the workspace; and
+  the error `rayfin up status` gives at the top of its JSON is printed,
+  instead of `no answer`.
+
 ## [0.17.2] - 2026-12-16
 
 ### Fixed
@@ -1304,7 +1345,8 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.16.0...v0.17.0

@@ -201,7 +201,7 @@ pyfabricops cicd-check --plan
 
 ```text
 PASS  repository  environments.yml: valid
-PASS  repository  .github/workflows/deploy.yml: of 0.17.2
+PASS  repository  .github/workflows/deploy.yml: of 0.18.0
 PASS  repository  requirements.txt: ok
 PASS  dev         credentials: from .env.dev
 PASS  dev         tenant: matches
