@@ -158,6 +158,49 @@ def test_an_app_with_rayfin_connectors_needs_no_fabric_app_data(
     out = capsys.readouterr().out
     assert "through Rayfin connectors" in out
     assert "TESTE_WORKSPACE_ID" in out
+    # A deployment gives them to rayfin up, and writes no file.
+    assert not (app.folder / "rayfin" / ".env").exists()
+
+
+def test_bind_only_writes_the_variables_to_rayfin_env(
+    app: App, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # rayfin env, before the build, resolves rayfin.yml too.
+    (app.folder / "package.json").write_text('{"dependencies": {}}')
+    env = app.folder / "rayfin" / ".env"
+    env.write_text(
+        "# Rayfin environment configuration\n"
+        "RAYFIN_PUBLIC_API_URL=https://example\n"
+        "TESTE_ITEM_ID=old\n"
+    )
+    deploy_app.bind(app, "dev", {"teste": (DEV_WS, DEV_MODEL)}, write_env=True)
+    assert env.read_text().splitlines() == [
+        "# Rayfin environment configuration",
+        "RAYFIN_PUBLIC_API_URL=https://example",
+        f"TESTE_ITEM_ID={DEV_MODEL}",
+        f"TESTE_WORKSPACE_ID={DEV_WS}",
+    ]
+    out = capsys.readouterr().out
+    assert "written to rayfin/.env" in out
+    assert DEV_WS not in out
+
+
+def test_placeholder_writes_a_rayfin_env_for_the_build_of_the_ci(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (app.folder / "package.json").write_text('{"dependencies": {}}')
+    env = app.folder / "rayfin" / ".env"
+    assert not env.exists()
+    deploy_app.bind(
+        app,
+        "ci",
+        {"teste": (deploy_app.PLACEHOLDER, deploy_app.PLACEHOLDER)},
+        write_env=True,
+    )
+    assert env.read_text() == (
+        f"TESTE_WORKSPACE_ID={deploy_app.PLACEHOLDER}\n"
+        f"TESTE_ITEM_ID={deploy_app.PLACEHOLDER}\n"
+    )
 
 
 @pytest.mark.parametrize(

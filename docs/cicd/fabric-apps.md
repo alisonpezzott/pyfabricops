@@ -113,9 +113,12 @@ environment its own model either way, by the alias of `semanticModels`:
 
   An alias such as `sm-teste` gives `SM_TESTE_WORKSPACE_ID` and
   `SM_TESTE_ITEM_ID`. `rayfin connector add` writes the IDs of the model it
-  was given: replace them, and put the values of dev in `rayfin/.env`,
-  which Git ignores, for `rayfin dev` and `rayfin connector` on your
-  machine. A connector of a bound alias that still names its IDs stops the
+  was given: replace them. Rayfin resolves those variables wherever it
+  reads `rayfin.yml`, in `rayfin env` before a build too, so
+  `deploy-app --bind-only` writes them to `rayfin/.env`, which Git ignores,
+  keeping its other lines: `--placeholder` in the CI, for the build, and
+  `--environment dev` on your machine, for `rayfin dev` and `rayfin
+  connector`. A connector of a bound alias that still names its IDs stops the
   run, in the CI of each pull request too, as the model of each environment
   would not reach it; one of no bound alias reads the same model in every
   environment, and the run says so.

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.2] - 2026-12-17
+
+### Fixed
+- The CI of an app that reads its semantic models through Rayfin
+  connectors failed its build: `rayfin env`, which the Universal App runs
+  before `build:fabric`, resolves `rayfin.yml` too, and stopped on
+  `<ALIAS>_WORKSPACE_ID` not set. `deploy-app --bind-only` writes the
+  variables to the app's `rayfin/.env`, which Git ignores, keeping its
+  other lines: placeholders with `--placeholder`, in the CI; the models of
+  the environment with `--environment`, for `rayfin dev` on your machine.
+
 ## [0.18.1] - 2026-12-17
 
 ### Fixed
@@ -1360,7 +1371,8 @@ Internal build.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/alisonpezzott/pyfabricops/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/alisonpezzott/pyfabricops/compare/v0.17.1...v0.17.2

@@ -13,7 +13,9 @@ pipeline, for each app of the environment whose folder holds an app:
    connectors gets them as environment variables of ``rayfin up``,
    ``<ALIAS>_WORKSPACE_ID`` and ``<ALIAS>_ITEM_ID``, which its rayfin.yml
    names in the connector of that alias (``workspaceId:
-   ${SALES_WORKSPACE_ID}``);
+   ${SALES_WORKSPACE_ID}``); with --bind-only they are written to its
+   rayfin/.env instead, which Git ignores, for the build of the CI and a
+   local ``rayfin dev``, as Rayfin reads rayfin.yml there too;
 3. runs ``rayfin up`` with an access token of the service principal in
    RAYFIN_TOKEN, which builds, applies the schema and uploads the bundle;
 4. checks the deployed endpoint, and prints what ``rayfin up status`` says
@@ -227,8 +229,36 @@ def check_connectors(app: App, models: Models) -> None:
             )
 
 
-def bind(app: App, profile: str, models: Models) -> None:
-    """Write the profile of fabric.yaml and regenerate the TS config."""
+def write_variables(app: App, models: Models) -> None:
+    """
+    Set the variables of the models in rayfin/.env of the app, keeping its
+    other lines, such as those rayfin up writes: rayfin env and rayfin dev
+    resolve rayfin.yml too, and stop on a variable it names that is not set.
+    """
+    path = app.folder / "rayfin" / ".env"
+    wanted = model_variables(models)
+    lines = (
+        path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    )
+    written: set[str] = set()
+    for index, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip()
+        if "=" in line and key in wanted:
+            lines[index] = f"{key}={wanted[key]}"
+            written.add(key)
+    lines += [f"{k}={v}" for k, v in wanted.items() if k not in written]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def bind(
+    app: App, profile: str, models: Models, write_env: bool = False
+) -> None:
+    """
+    Write the profile of fabric.yaml and regenerate the TS config; for an
+    app with Rayfin connectors, with write_env, write the variables of the
+    models to its rayfin/.env.
+    """
     if not models:
         # An app that reads no semantic model has no fabric-app-data.
         print(f"{app.name}: no semantic model to bind.")
@@ -237,10 +267,12 @@ def bind(app: App, profile: str, models: Models) -> None:
         names = ", ".join(
             f"{alias} ({', '.join(variables(alias))})" for alias in models
         )
-        print(
-            f"{app.name}: reads {names} through Rayfin connectors, given to "
-            "rayfin up."
-        )
+        if write_env:
+            write_variables(app, models)
+            given = "written to rayfin/.env"
+        else:
+            given = "given to rayfin up"
+        print(f"{app.name}: reads {names} through Rayfin connectors, {given}.")
         return
     if not (app.folder / "fabric.yaml").is_file():
         run(app, "fabric-app-data", "init")
@@ -473,7 +505,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 for alias in app.semantic_models
             }
             check_connectors(app, placeholders)
-            bind(app, "ci", placeholders)
+            bind(app, "ci", placeholders, write_env=True)
         return 0
     environment = read_environment(args.environment)
     apps = chosen(environment, args.apps)
@@ -485,7 +517,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     for app in apps:
         workspace_id, models = resolve(app)
         check_connectors(app, models)
-        bind(app, environment.name, models)
+        bind(app, environment.name, models, write_env=args.bind_only)
         if args.bind_only:
             continue
         up(app, workspace_id, args.force, models)
