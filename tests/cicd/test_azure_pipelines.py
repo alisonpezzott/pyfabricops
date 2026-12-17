@@ -65,3 +65,16 @@ def test_a_repository_without_azure_pipelines_has_nothing_to_match(
 ) -> None:
     missing = tmp_path / "azure-pipelines" / "deploy.yml"
     assert azure_pipelines_mismatch(parse(CONFIG), missing) is None
+
+
+def test_the_npm_cache_key_finds_the_lock_file_of_each_app() -> None:
+    # Cache@2 lists the files of a pattern recursively only when it holds
+    # **: with apps/*/package-lock.json it reads apps/ alone and finds no
+    # lock file, which fails the step of every repository with an app.
+    import pyfabricops.cicd
+
+    templates = Path(pyfabricops.cicd.__file__).parent / "templates" / "azure"
+    for name in ("ci.yml", "deploy.yml"):
+        text = (templates / name).read_text(encoding="utf-8")
+        assert "apps/**/package-lock.json" in text
+        assert "apps/*/package-lock.json" not in text

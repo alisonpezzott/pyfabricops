@@ -81,3 +81,177 @@ def test_a_failed_deployment_exits_with_no_secret(
         deploy_app.up(app, "workspace-id", force=False)
     printed = capsys.readouterr().err
     assert TOKEN not in printed and "11111111" not in printed
+
+
+DEV_WS = "11111111-1111-1111-1111-111111111111"
+DEV_MODEL = "22222222-2222-2222-2222-222222222222"
+
+
+def test_an_alias_gives_its_variables() -> None:
+    assert deploy_app.variables("sales") == (
+        "SALES_WORKSPACE_ID",
+        "SALES_ITEM_ID",
+    )
+    assert deploy_app.variables("sm-teste") == (
+        "SM_TESTE_WORKSPACE_ID",
+        "SM_TESTE_ITEM_ID",
+    )
+
+
+def test_rayfin_up_gets_the_ids_of_each_model_as_variables(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_run(args: list[str], **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(
+            args, 0, stdout='{"status": "success"}\n', stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    deploy_app.up(
+        app, "ws", force=False, models={"teste": (DEV_WS, DEV_MODEL)}
+    )
+
+    environment = calls[0]["env"]
+    assert environment["TESTE_WORKSPACE_ID"] == DEV_WS
+    assert environment["TESTE_ITEM_ID"] == DEV_MODEL
+
+
+def test_an_app_with_rayfin_connectors_needs_no_fabric_app_data(
+    app: App,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (app.folder / "package.json").write_text('{"dependencies": {}}')
+
+    def fake_run(args: list[str], **kwargs: Any) -> Any:
+        raise AssertionError(f"ran {args}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    deploy_app.bind(app, "prod", {"teste": (DEV_WS, DEV_MODEL)})
+    out = capsys.readouterr().out
+    assert "through Rayfin connectors" in out
+    assert "TESTE_WORKSPACE_ID" in out
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"fabric.yaml": "profiles: {}\n"}, True),
+        (
+            {
+                "packages/frontend/package.json": (
+                    '{"dependencies": {"@microsoft/fabric-app-data": "1"}}'
+                )
+            },
+            True,
+        ),
+        ({"package.json": '{"dependencies": {"react": "19"}}'}, False),
+    ],
+)
+def test_fabric_app_data_is_found_by_its_file_or_its_package(
+    app: App, files: dict[str, str], expected: bool
+) -> None:
+    for name, text in files.items():
+        path = app.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert deploy_app.uses_fabric_app_data(app) is expected
+
+
+def connector(workspace: str, item: str) -> str:
+    return (
+        "id: sales\n"
+        "connectors:\n"
+        "  - name: teste\n"
+        "    type: fabric-semanticmodel\n"
+        "    config:\n"
+        f"      workspaceId: {workspace}\n"
+        f"      itemId: {item}\n"
+    )
+
+
+def test_a_bound_connector_must_read_its_ids_from_variables(app: App) -> None:
+    rayfin_yml = app.folder / "rayfin" / "rayfin.yml"
+    rayfin_yml.write_text(connector(DEV_WS, DEV_MODEL))
+    models = {"teste": (DEV_WS, DEV_MODEL)}
+    with pytest.raises(SystemExit, match=r"\$\{TESTE_WORKSPACE_ID\}"):
+        deploy_app.check_connectors(app, models)
+
+    rayfin_yml.write_text(
+        connector("${TESTE_WORKSPACE_ID}", "${TESTE_ITEM_ID}")
+    )
+    deploy_app.check_connectors(app, models)
+
+
+def test_an_unbound_connector_with_ids_reads_one_model_everywhere(
+    app: App, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (app.folder / "rayfin" / "rayfin.yml").write_text(
+        connector(DEV_WS, DEV_MODEL)
+    )
+    deploy_app.check_connectors(app, {})
+    assert "every environment reads that same model" in capsys.readouterr().out
+
+
+def test_a_healthy_endpoint_passes(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer = '{"endpointHealth": {"httpStatus": 200, "reachable": true}}'
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 0, stdout=answer, stderr=""
+        ),
+    )
+    deploy_app.status(app, "ws")
+
+
+def test_a_silent_status_is_asked_again_in_words(
+    app: App,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: Any) -> Any:
+        calls.append(args)
+        if "--json" in args:
+            # What rayfin up status --json writes when it finds no
+            # deployment of the workspace: nothing.
+            return subprocess.CompletedProcess(args, 3, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args,
+            3,
+            stdout=f"Project has not been deployed to {DEV_WS}\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(SystemExit, match="gave no endpoint health"):
+        deploy_app.status(app, "ws")
+    err = capsys.readouterr().err
+    assert "Project has not been deployed" in err
+    assert DEV_WS not in err
+    assert "--verbose" in calls[-1]
+
+
+def test_the_error_of_status_is_printed(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer = (
+        '{"status": "error", "error": {"code": "deployment-not-found", '
+        '"message": "No deployment found."}}'
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 1, stdout=answer, stderr=""
+        ),
+    )
+    with pytest.raises(SystemExit, match="No deployment found"):
+        deploy_app.status(app, "ws")

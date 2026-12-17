@@ -7,21 +7,25 @@ import io
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 import pyfabricops as pf
-from pyfabricops.cicd import credentials
+from pyfabricops.cicd import config, credentials
+from pyfabricops.cicd.config import App, Environment
 from pyfabricops.cicd.credentials import hide
 from pyfabricops.cicd.workspace import (
     SourceItem,
     app_definition,
     by_hand,
     delete_orphans,
+    deploy_app_items,
     fabric_apps,
     list_workspace,
     require_workspace,
     unsupported,
+    update_from_git,
     without_capacity,
 )
 
@@ -140,3 +144,141 @@ def test_an_error_of_fabric_is_printed_without_ids(
     out = capsys.readouterr().out
     assert "could not delete it: Item <id> is locked." in out
     assert item_id not in out
+
+
+def test_an_app_of_apps_is_left_out_of_the_fabric_apps_to_deploy() -> None:
+    assert fabric_apps(ITEMS, {"order-risk"}) == []
+    assert [i.name for i in fabric_apps(ITEMS, {"another"})] == ["order-risk"]
+
+
+def test_the_apps_deploy_app_makes_are_those_of_apps_in_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "apps_folder", lambda: tmp_path)
+    for name in ("sales", "elsewhere", "empty"):
+        (tmp_path / name).mkdir()
+    for name in ("sales", "elsewhere"):
+        (tmp_path / name / "package.json").write_text("{}")
+    environment = Environment(
+        name="prod",
+        workspace="Sales-PRD",
+        branches=("main",),
+        tenant=None,
+        git_connected=False,
+        value_set=None,
+        parameters={},
+        apps={
+            "sales": App("sales", "Sales App", "Sales-PRD", {}),
+            "elsewhere": App("elsewhere", "Other App", "Apps-PRD", {}),
+            # Its folder holds no app yet: deploy-app skips it.
+            "empty": App("empty", "Empty App", "Sales-PRD", {}),
+        },
+    )
+    assert deploy_app_items(environment) == {"Sales App"}
+
+
+HEAD = "a" * 40
+BRANCH = "b" * 40
+
+
+def change(
+    name: str, item_type: str, local: str | None, remote: str | None
+) -> dict[str, Any]:
+    return {
+        "workspaceChange": local,
+        "remoteChange": remote,
+        "itemMetadata": {"displayName": name, "itemType": item_type},
+    }
+
+
+def git(
+    monkeypatch: pytest.MonkeyPatch, head: str, changes: list[dict[str, Any]]
+) -> list[str]:
+    """A workspace whose Git status says this; the calls made, by path."""
+    calls: list[str] = []
+
+    def api_request(path: str, **kwargs: Any) -> Any:
+        calls.append(path)
+        data = {
+            "workspaceHead": head,
+            "remoteCommitHash": BRANCH,
+            "changes": changes,
+        }
+        return SimpleNamespace(success=True, data=data, error=None)
+
+    monkeypatch.setattr(pf, "api_request", api_request)
+    return calls
+
+
+def test_a_change_not_committed_does_not_fail_a_workspace_up_to_date(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = git(
+        monkeypatch, BRANCH, [change("Sales", "Report", "Modified", None)]
+    )
+    assert update_from_git("ws", "dev", apply=True, strict=True) == 0
+    out = capsys.readouterr().out
+    assert "Sales.Report (Modified)" in out
+    assert "up to date" in out
+    assert not any("updateFromGit" in call for call in calls)
+
+
+def test_an_update_leaves_the_changes_of_other_items_as_they_are(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = git(
+        monkeypatch,
+        HEAD,
+        [
+            change("Draft", "Notebook", "Added", None),
+            change("Sales", "SemanticModel", None, "Modified"),
+        ],
+    )
+    assert update_from_git("ws", "dev", apply=True, strict=True) == 0
+    out = capsys.readouterr().out
+    assert "Draft.Notebook (Added)" in out
+    assert "Sales.SemanticModel (Modified)" in out
+    assert calls[-1].endswith("/git/updateFromGit")
+
+
+def test_an_item_changed_on_both_sides_stops_the_update(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = git(
+        monkeypatch,
+        HEAD,
+        [change("Sales", "SemanticModel", "Modified", "Modified")],
+    )
+    assert update_from_git("ws", "dev", apply=True, strict=True) == 1
+    assert "in Git Modified" in capsys.readouterr().out
+    assert not any("updateFromGit" in call for call in calls)
+
+
+def test_an_app_deploy_app_made_is_no_change(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(
+        monkeypatch, BRANCH, [change("App Teste", "AppBackend", "Added", None)]
+    )
+    assert (
+        update_from_git(
+            "ws",
+            "dev",
+            apply=True,
+            strict=True,
+            deployed_apps={"App Teste"},
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "pyfabricops deploy-app made, not committed: not counted" in out
+    assert "changes not committed" not in out
+
+
+def test_reconcile_still_fails_on_a_change_not_committed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git(monkeypatch, BRANCH, [change("Sales", "Report", "Modified", None)])
+    assert update_from_git("ws", "dev", apply=False, strict=True) == 1
+    # --plan only tells.
+    assert update_from_git("ws", "dev", apply=False, strict=False) == 0

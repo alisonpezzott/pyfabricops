@@ -79,10 +79,16 @@ workspace, its branch and its tenant only; one environment at most is. No
 item is deployed to it through the API: a run of its branch updates its
 workspace from Git, as Update in Source control does, so that what reaches
 the branch from outside the workspace, such as a merged pull request, gets
-there. A workspace on the commit of the branch is left alone, and one with
-changes not committed yet is not updated, as that would discard them: the
-run fails and names them. --plan tells what an update would do, and
---reconcile fails when the workspace is not on the commit of the branch.
+there. A workspace on the commit of the branch is left alone, and the
+changes not committed yet are named but do not fail the run. An update
+touches only the items the new commits changed, so a change of the
+workspace to another item stays as it is, uncommitted; an item changed both
+in the workspace and in Git is a conflict, which the update would resolve
+for Git, discarding the change of the workspace: the run fails and names
+them instead. A Fabric App of apps/ that pyfabricops deploy-app made in the
+workspace is not counted as a change: it is never meant to be committed.
+--plan tells what an update would do, and --reconcile fails when the
+workspace is not on the commit of the branch.
 The service principal needs Git credentials of its own on the workspace:
 pyfabricops git-connect gives it them, once.
 
@@ -103,7 +109,11 @@ A Fabric App that Fabric Git integration wrote in the repository, with
 its built frontend, is created or updated from that definition, after the
 other items, with the IDs of dev put as the target's, those in its
 frontend too. Fabric makes the database and the functions of its backend.
-The apps of apps/ are pyfabricops deploy-app's. Neither the items of a Fabric App
+The apps of apps/ are pyfabricops deploy-app's: an app of apps/ that the
+workspace connected to Git committed too, so that the repository has its
+definition as well, is left to deploy-app in each environment that lists
+it, as that definition is the build of dev at the time of the commit and
+would undo the deployment of deploy-app. Neither the items of a Fabric App
 nor those of its backend count as orphans of --reconcile, and
 --allow-deletions never deletes them.
 
@@ -175,7 +185,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -333,12 +343,31 @@ def by_hand(items: Sequence[SourceItem]) -> list[SourceItem]:
     ]
 
 
-def fabric_apps(items: Sequence[SourceItem]) -> list[SourceItem]:
+def fabric_apps(
+    items: Sequence[SourceItem], left: Collection[str] = ()
+) -> list[SourceItem]:
     """
     The Fabric Apps among the items, as Fabric Git integration writes them
-    for a workspace connected to Git, with their built frontend.
+    for a workspace connected to Git, with their built frontend, but those
+    whose names are ``left``, to pyfabricops deploy-app.
     """
-    return [item for item in items if item.item_type == "AppBackend"]
+    return [
+        item
+        for item in items
+        if item.item_type == "AppBackend" and item.name not in left
+    ]
+
+
+def deploy_app_items(environment: Environment) -> set[str]:
+    """
+    The names of the Fabric Apps pyfabricops deploy-app makes in the
+    workspace of the environment, from the apps of apps/ it lists.
+    """
+    return {
+        app.item
+        for app in environment.apps.values()
+        if app.workspace == environment.workspace and app.present
+    }
 
 
 def app_definition(app: SourceItem, ids: Any) -> dict[str, Any]:
@@ -381,7 +410,10 @@ def translated_zip(file: Path, ids: Any) -> bytes:
 
 
 def deploy_fabric_apps(
-    workspace_id: str, items: Sequence[SourceItem], ids: Any
+    workspace_id: str,
+    items: Sequence[SourceItem],
+    ids: Any,
+    left: Collection[str] = (),
 ) -> bool:
     """
     Create or update each Fabric App of the repository from its definition;
@@ -389,7 +421,7 @@ def deploy_fabric_apps(
     its backend with it. It goes after the other items, as it refers to
     them, such as the semantic model of a connector.
     """
-    apps = fabric_apps(items)
+    apps = fabric_apps(items, left)
     if not apps:
         return True
     if ids is not None:
@@ -1138,38 +1170,76 @@ def mirroring_in_place(
     return ok
 
 
+@dataclass(frozen=True)
+class GitChange:
+    """An item a Git status says changed, in the workspace, in Git or both."""
+
+    name: str
+    item_type: str
+    # Added, Modified or Deleted, when the side changed it.
+    local: str | None
+    remote: str | None
+
+    def describe(self, side: str | None) -> str:
+        """The item, as a line names it, with the change of one side."""
+        return f"{self.name}.{self.item_type} ({side})"
+
+
+def git_change_items(status: Mapping[str, Any]) -> list[GitChange]:
+    """The items a Git status says changed, with the change of each side."""
+    changes: list[GitChange] = []
+    for change in status.get("changes") or []:
+        metadata = change.get("itemMetadata") or {}
+        identifier = metadata.get("itemIdentifier") or {}
+        changes.append(
+            GitChange(
+                name=str(
+                    metadata.get("displayName") or identifier.get("logicalId")
+                ),
+                item_type=str(metadata.get("itemType")),
+                local=change.get("workspaceChange") or None,
+                remote=change.get("remoteChange") or None,
+            )
+        )
+    return changes
+
+
 def git_changes(status: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """
     The items a Git status says changed: those changed in the workspace
     and not committed yet, and those changed in Git and not in the
     workspace yet.
     """
-    local: list[str] = []
-    remote: list[str] = []
-    for change in status.get("changes") or []:
-        metadata = change.get("itemMetadata") or {}
-        identifier = metadata.get("itemIdentifier") or {}
-        name = (
-            f"{metadata.get('displayName') or identifier.get('logicalId')}."
-            f"{metadata.get('itemType')}"
-        )
-        if change.get("workspaceChange"):
-            local.append(f"{name} ({change['workspaceChange']})")
-        if change.get("remoteChange"):
-            remote.append(f"{name} ({change['remoteChange']})")
+    changes = git_change_items(status)
+    local = [c.describe(c.local) for c in changes if c.local]
+    remote = [c.describe(c.remote) for c in changes if c.remote]
     return local, remote
 
 
 def update_from_git(
-    workspace_id: str, environment: str, *, apply: bool, strict: bool
+    workspace_id: str,
+    environment: str,
+    *,
+    apply: bool,
+    strict: bool,
+    deployed_apps: Collection[str] = (),
 ) -> int:
     """
     Bring the workspace connected to Git to the commit of its branch.
 
     Nothing is sent when it is on that commit already, as when the commit
-    came from the workspace itself. A workspace with changes not committed
-    yet is not updated, since the update would discard them. Without
-    ``apply``, it only tells what an update would do.
+    came from the workspace itself. An update touches only the items the
+    new commits changed, so a change of the workspace to another item is
+    named and left as it is, uncommitted. An item changed both in the
+    workspace and in Git is a conflict, which the update would resolve for
+    Git, discarding the change of the workspace: then nothing is updated.
+    Without ``apply``, it only tells what an update would do.
+
+    Args:
+        deployed_apps: the names of the Fabric Apps that pyfabricops
+            deploy-app makes in this workspace, from apps/: such an app,
+            added to the workspace and not committed, is no change to
+            name, as it is never meant to be committed.
 
     Returns:
         int: 0 when the workspace is, or was brought, on the commit of its
@@ -1192,23 +1262,56 @@ def update_from_git(
     status = result.data or {}
     remote = status.get("remoteCommitHash")
     head = status.get("workspaceHead")
-    local, incoming = git_changes(status)
+    changes = git_change_items(status)
     print(
         f"{environment} is connected to Git: its workspace is on commit "
         f"{str(head or 'none')[:12]}, its branch on {str(remote)[:12]}."
     )
+    deployed = [
+        c
+        for c in changes
+        if c.item_type == "AppBackend"
+        and c.name in deployed_apps
+        and c.local == "Added"
+        and not c.remote
+    ]
+    for change in deployed:
+        print(
+            f"{change.name}.AppBackend: a Fabric App of apps/ that "
+            "pyfabricops deploy-app made, not committed: not counted."
+        )
+    local = [
+        c for c in changes if c.local and not c.remote and c not in deployed
+    ]
+    conflicts = [c for c in changes if c.local and c.remote]
+    incoming = [c for c in changes if c.remote and not c.local]
     if local:
         print(
             f"{environment} has changes not committed to Git, which an "
-            "update would discard; commit or undo them in Source control:"
+            "update leaves as they are; commit them in Source control:"
         )
-        print("\n".join(f"  {name}" for name in local))
+        print("\n".join(f"  {c.describe(c.local)}" for c in local))
+        # --reconcile: the workspace differs from its branch.
+        if strict and not apply:
+            return 1
+    if conflicts:
+        print(
+            f"{environment} has items changed both in the workspace and in "
+            "Git, whose changes in the workspace an update would discard; "
+            "commit or undo them in Source control:"
+        )
+        print(
+            "\n".join(
+                f"  {c.describe(c.local)}, in Git {c.remote}"
+                for c in conflicts
+            )
+        )
         return 1 if strict else 0
     if remote and remote == head:
         print(f"{environment} is up to date with its branch.")
         return 0
     print(f"An update from Git brings {len(incoming)} item(s):")
-    print("\n".join(f"  {name}" for name in incoming))
+    print("\n".join(f"  {c.describe(c.remote)}" for c in incoming))
     if not apply:
         return 1 if strict else 0
     updated = pf.api_request(
@@ -1217,7 +1320,8 @@ def update_from_git(
         payload={
             "remoteCommitHash": remote,
             "workspaceHead": head,
-            # Nothing changed in the workspace, so nothing of it is lost.
+            # No item changed on both sides, so the policy discards nothing:
+            # an update touches only the items the new commits changed.
             "conflictResolution": {
                 "conflictResolutionType": "Workspace",
                 "conflictResolutionPolicy": "PreferRemote",
@@ -1554,6 +1658,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             environment.name,
             apply=not (args.plan or args.reconcile),
             strict=not args.plan,
+            deployed_apps=deploy_app_items(environment),
         )
     print(f"Reading the workspace of {environment.name}...")
     target = require_workspace(
@@ -1667,11 +1772,21 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         verb = "deletes" if args.allow_deletions else "would delete"
         for key in deleted:
             print(f"{label(key)}: an orphan --allow-deletions {verb}.")
+        # An app of apps/ that dev committed too: deploy-app deploys it, and
+        # its definition, the build of dev when it was committed, would
+        # undo what deploy-app sent.
+        left = deploy_app_items(environment)
         for item in fabric_apps(items):
-            print(
-                f"{label(item.key)}: a Fabric App, created or updated from "
-                "its definition after the other items."
-            )
+            if item.name in left:
+                print(
+                    f"{label(item.key)}: a Fabric App of apps/, left to "
+                    "pyfabricops deploy-app."
+                )
+            else:
+                print(
+                    f"{label(item.key)}: a Fabric App, created or updated "
+                    "from its definition after the other items."
+                )
         if args.plan:
             return 0
 
@@ -1713,7 +1828,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 target, items, start=True
             ):
                 return 1
-        if not deploy_fabric_apps(target, items, ids):
+        if not deploy_fabric_apps(target, items, ids, left):
             return 1
         if args.allow_deletions and not delete_orphans(target, deleted):
             return 1
