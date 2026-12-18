@@ -11,8 +11,13 @@ script.
 On every pull request, `ci`:
 
 1. runs `pyfabricops environments --check`, which validates
-   `environments.yml` and, on Azure DevOps, checks that the `environments`
-   parameter of `azure-pipelines/deploy.yml` lists its environments;
+   `environments.yml`; checks that the deploy pipeline fits it: on Azure
+   DevOps, the `environments` parameter of `azure-pipelines/deploy.yml`
+   lists its environments and their waves, and on GitHub Actions,
+   `.github/workflows/deploy.yml` has a job per wave; and, when an
+   environment is in another tenant than dev connected to Git, checks that
+   `fabric-workspace.ids.json` records every item of `fabric-workspace/`
+   (see [The record of the IDs of dev](environments.md#the-record-of-the-ids-of-dev));
 2. runs the tests of `tests/` with pytest, but those of
    `tests/post_deploy/`; none is fine;
 3. for each app of `apps/` that has a `package.json`, installs it, binds it
@@ -29,7 +34,10 @@ On a push to a branch that deploys, `deploy`:
    pipeline that succeeded on that branch;
 2. runs one job per environment that has something to deploy, with the
    credentials of that environment: `pyfabricops deploy --environment
-   <name>`, then Node.js and `pyfabricops deploy-app` for its apps;
+   <name>`, then Node.js and `pyfabricops deploy-app` for its apps. They
+   run all at once, or wave after wave when `environments.yml` gives
+   [waves](environments.md#waves): a wave starts once no job of an earlier
+   wave failed;
 3. runs the tests of `tests/post_deploy/` at the end of each job, with the
    credentials of the environment and its name in `ENVIRONMENT`.
 
@@ -53,8 +61,9 @@ by hand at any time.
 | :--- | :--- | :--- |
 | Definitions | `azure-pipelines/ci.yml`, `azure-pipelines/deploy.yml` | `.github/workflows/ci.yml`, `.github/workflows/deploy.yml` |
 | Credentials | a variable group `fabric-<environment>` per environment | the secrets of the GitHub environment of each environment |
-| Environments of a run | one stage per name of the `environments` parameter; only those `resolve` names run | one job per environment `resolve` names, from a matrix |
-| Adding an environment | its entry, its variable group, and `pyfabricops cicd-init` again for the `environments` parameter | its entry, and its GitHub environment |
+| Environments of a run | one stage per entry of the `environments` parameter; only those `resolve` names run | one job per environment `resolve` names, from a matrix |
+| Waves | each stage waits for the stages of the lower waves (`after` of its entry) | a job per wave, `deploy-wave-<n>`, from a matrix of its own |
+| Adding an environment | its entry, its variable group, and `pyfabricops cicd-init` again for the `environments` parameter | its entry, and its GitHub environment; `pyfabricops cicd-init` again for a new wave |
 | Approval | an Approval check on the environment | required reviewers on the environment |
 | One run at a time | an Exclusive Lock check on each environment | `concurrency`, per environment |
 | The last successful run | the Builds API, with `System.AccessToken` | the Actions API, with `actions: read` |

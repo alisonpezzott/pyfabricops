@@ -16,6 +16,14 @@ IDs of the target in a copy of the items, such as the staging copy a
 deployment sends; ``references()`` tells what an item still refers to in the
 source, so that a run deploys first the items the others refer to, and
 stops before it sends an item that would still refer to the source.
+
+The source need not be read at deployment time: ``snapshot_workspace()``
+records what the map needs of it (its ID, the type, display name, ID and
+logical ID of each item, and the endpoints), and
+``WorkspaceIdMap.from_snapshot()`` maps from that record. The identity of
+the deployment then only reads the target, which may be in another tenant.
+``snapshot_problems()`` tells whether a record still fits the items of a
+repository.
 """
 
 from __future__ import annotations
@@ -32,13 +40,22 @@ from typing import Any, cast
 from ..api.api import ApiResult, api_request
 from ..core.workspaces import resolve_workspace
 from ..items.items import list_items
-from ..utils.exceptions import RequestError, ResourceNotFoundError
+from ..utils.exceptions import (
+    ConfigurationError,
+    RequestError,
+    ResourceNotFoundError,
+)
 from ..utils.logging import get_logger
 from ..utils.utils import CHILDREN_FOLDER, find_and_replace
 from .dependencies import _read_platform
 from .dependency_graph import ItemKey
 
-__all__ = ["IdReferences", "WorkspaceIdMap"]
+__all__ = [
+    "IdReferences",
+    "WorkspaceIdMap",
+    "snapshot_problems",
+    "snapshot_workspace",
+]
 
 logger = get_logger(__name__)
 
@@ -82,6 +99,13 @@ _WORKSPACE_ENDPOINTS = frozenset({"Lakehouse", "Warehouse"})
 # Reads the endpoints of an item of a workspace, in the order of _ENDPOINTS;
 # an endpoint not provisioned yet is empty.
 EndpointReader = Callable[[str, Mapping[str, Any]], Sequence[str]]
+
+# The version of the record snapshot_workspace() writes.
+SNAPSHOT_VERSION = 1
+_GUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -219,6 +243,63 @@ class WorkspaceIdMap:
             target_items=_list_workspace(target),
             logical_ids=_read_logical_ids(path) if path is not None else None,
             endpoint_reader=_fetch_endpoints,
+        )
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snapshot: Mapping[str, Any],
+        target_workspace: str,
+        path: str | os.PathLike[str] | None = None,
+    ) -> WorkspaceIdMap:
+        """
+        Map from a record of the source, and list only the target.
+
+        The source is never called: its items and endpoints are those of
+        the record ``snapshot_workspace()`` wrote, so the identity that
+        deploys needs no access to it, as when it lives in another tenant.
+        Check the record against the repository with ``snapshot_problems()``
+        first: an item made or made again in the source since the record
+        holds an ID the map does not know.
+
+        Args:
+            snapshot (Mapping[str, Any]): The record of the source.
+            target_workspace (str): The target workspace, by name or ID.
+            path (str | PathLike, optional): A folder of items, such as the
+                repository or its staging copy, whose ``.platform`` files
+                give more logical IDs of the source.
+
+        Returns:
+            WorkspaceIdMap: The map from the source of the record to the
+                target.
+
+        Raises:
+            ConfigurationError: If the record is not one of
+                ``snapshot_workspace()``.
+            ResourceNotFoundError: If the target is not found, or the
+                identity cannot see it.
+            RequestError: If the items of the target cannot be listed.
+        """
+        problems = _snapshot_shape(snapshot)
+        if problems:
+            raise ConfigurationError(" ".join(problems))
+        source = str(snapshot["workspace"]).lower()
+        target = _require_workspace(target_workspace)
+
+        def read(workspace_id: str, item: Mapping[str, Any]) -> Sequence[str]:
+            if workspace_id.lower() != source:
+                return _fetch_endpoints(workspace_id, item)
+            count = len(_ENDPOINTS[str(item["type"])][1])
+            recorded = [str(e or "") for e in item.get("endpoints") or ()]
+            return tuple((recorded + [""] * count)[:count])
+
+        return cls(
+            source,
+            target,
+            source_items=list(snapshot["items"]),
+            target_items=_list_workspace(target),
+            logical_ids=_read_logical_ids(path) if path is not None else None,
+            endpoint_reader=read,
         )
 
     @property
@@ -511,3 +592,142 @@ def _read_logical_ids(path: str | os.PathLike[str]) -> dict[str, ItemKey]:
         if logical_id is not None:
             logical_ids[logical_id] = (item_type, display_name)
     return logical_ids
+
+
+def snapshot_workspace(
+    workspace: str, path: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """
+    Record what a ``WorkspaceIdMap`` needs of a source workspace.
+
+    The record holds the ID of the workspace and, for each of its items,
+    the type, display name and ID, the logical ID its ``.platform`` gives
+    under ``path``, and the endpoints of an eventhouse, a lakehouse or a
+    warehouse. ``WorkspaceIdMap.from_snapshot()`` maps from it without
+    reading the workspace again. It holds no secret, but the IDs of a
+    workspace: keep it where the items are, such as a private repository.
+
+    Items are sorted by type and display name, so that two records of the
+    same workspace are the same text once written with sorted keys.
+
+    Args:
+        workspace (str): The source workspace, by name or ID.
+        path (str | PathLike, optional): The folder of its items, such as
+            the repository, whose ``.platform`` files give the logical IDs.
+
+    Returns:
+        dict[str, Any]: The record, ready for ``json.dumps``.
+
+    Raises:
+        ResourceNotFoundError: If the workspace is not found, or the
+            identity cannot see it.
+        RequestError: If its items cannot be listed.
+
+    Examples:
+        ```python
+        record = pf.snapshot_workspace("Sales-DEV", "fabric-workspace")
+        Path("ids.json").write_text(json.dumps(record, indent=2))
+        ids = pf.WorkspaceIdMap.from_snapshot(record, "Sales-CLIENT", stg)
+        ```
+    """
+    workspace_id = _require_workspace(workspace)
+    logical = (
+        {key: lid for lid, key in _read_logical_ids(path).items()}
+        if path is not None
+        else {}
+    )
+    items: list[dict[str, Any]] = []
+    for item in _list_workspace(workspace_id):
+        key = (str(item["type"]), str(item["displayName"]))
+        entry: dict[str, Any] = {
+            "type": key[0],
+            "displayName": key[1],
+            "id": str(item["id"]).lower(),
+        }
+        if key in logical:
+            entry["logicalId"] = logical[key].lower()
+        if key[0] in _ENDPOINTS:
+            entry["endpoints"] = list(_fetch_endpoints(workspace_id, item))
+        items.append(entry)
+    items.sort(key=lambda e: (e["type"], e["displayName"]))
+    return {
+        "version": SNAPSHOT_VERSION,
+        "workspace": workspace_id.lower(),
+        "items": items,
+    }
+
+
+def snapshot_problems(
+    snapshot: Any, path: str | os.PathLike[str]
+) -> list[str]:
+    """
+    What keeps a record of the source from mapping the items of a folder.
+
+    Every item under ``path`` (each folder with a ``.platform``) must be in
+    the record, by type and display name, with the same logical ID when
+    both give one: an item made in the source since the record, renamed,
+    or deleted and made again holds an ID the record does not know, which
+    would reach the target untranslated.
+
+    Args:
+        snapshot (Any): The record, as ``json.loads`` read it.
+        path (str | PathLike): The folder of the items, such as the
+            repository.
+
+    Returns:
+        list[str]: One line per problem; empty when the record fits.
+    """
+    problems = _snapshot_shape(snapshot)
+    if problems:
+        return problems
+    recorded: dict[ItemKey, Mapping[str, Any]] = {
+        (str(i["type"]), str(i["displayName"])): i for i in snapshot["items"]
+    }
+    for platform in sorted(Path(path).rglob(".platform")):
+        folder = platform.parent
+        identity = _read_platform(str(folder))
+        item_type = folder.suffix[1:]
+        if identity is None or not item_type:
+            continue
+        display_name, logical_id = identity
+        name = f"{display_name}.{item_type}"
+        entry = recorded.get((item_type, display_name))
+        if entry is None:
+            problems.append(f"{name}: not in the record of the workspace.")
+        elif (
+            logical_id
+            and entry.get("logicalId")
+            and str(entry["logicalId"]).lower() != logical_id.lower()
+        ):
+            problems.append(
+                f"{name}: made again in the workspace since the record."
+            )
+    return problems
+
+
+def _snapshot_shape(snapshot: Any) -> list[str]:
+    """What makes a record not one of snapshot_workspace(), if anything."""
+    if not isinstance(snapshot, Mapping):
+        return ["The record of the workspace is not a JSON object."]
+    if snapshot.get("version") != SNAPSHOT_VERSION:
+        return [
+            f"The record of the workspace is of version "
+            f"{snapshot.get('version')!r}, not {SNAPSHOT_VERSION}: write it "
+            "again."
+        ]
+    workspace = snapshot.get("workspace")
+    items = snapshot.get("items")
+    if not isinstance(workspace, str) or not _GUID.fullmatch(workspace):
+        return ["The record of the workspace gives no workspace ID."]
+    if not isinstance(items, list) or not all(
+        isinstance(i, Mapping)
+        and isinstance(i.get("type"), str)
+        and isinstance(i.get("displayName"), str)
+        and isinstance(i.get("id"), str)
+        for i in items
+    ):
+        return [
+            "The items of the record of the workspace are not a list of "
+            "type, displayName and id."
+        ]
+    return []

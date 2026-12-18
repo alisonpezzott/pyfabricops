@@ -116,7 +116,11 @@ def test_azure_lists_the_environments_a_branch_deploys_to(
         for p in deploy["parameters"]
         if p["name"] == "environments"
     )
-    assert listed == ["client-b", "dev", "prod"]
+    assert listed == [
+        {"name": "client-b", "after": []},
+        {"name": "dev", "after": []},
+        {"name": "prod", "after": []},
+    ]
 
 
 def test_a_second_run_writes_nothing(

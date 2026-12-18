@@ -39,14 +39,19 @@ from dotenv import dotenv_values
 from .._version import __version__
 from .config import (
     CONFIG_NAME,
+    GITHUB_DEPLOY,
+    IDS_NAME,
     SOURCE_NAME,
     Environment,
+    across_tenants,
     azure_pipelines_mismatch,
+    github_pipeline_mismatch,
     parse,
     root,
 )
 from .credentials import CREDENTIALS, fabric_token, hide, keep_secret
 from .scaffold import LEGACY, MARKED, PIPELINES, REQUIREMENTS
+from .snapshot import record_problems
 
 API = "https://api.fabric.microsoft.com/v1"
 # The value environments.yml of pyfabricops-template held for a workspace.
@@ -192,6 +197,18 @@ def check_repository(
     )
     if mismatch:
         checks.append(Check("repository", "azure-pipelines", "fail", mismatch))
+    mismatch = github_pipeline_mismatch(environments, folder / GITHUB_DEPLOY)
+    if mismatch:
+        checks.append(
+            Check("repository", "github-workflows", "fail", mismatch)
+        )
+    if across_tenants(environments):
+        problems = record_problems(environments, folder)
+        checks.append(
+            Check("repository", IDS_NAME, "fail", " ".join(problems))
+            if problems
+            else Check("repository", IDS_NAME, "pass", "every item recorded")
+        )
     ignore = folder / ".gitignore"
     ignored = (
         ignore.read_text(encoding="utf-8").splitlines()

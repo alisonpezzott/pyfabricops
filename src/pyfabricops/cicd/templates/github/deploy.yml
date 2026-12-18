@@ -12,6 +12,12 @@
 # nothing changed. The environment connected to Git, dev by default, is
 # updated from Git instead, as Update in Source control does.
 #
+# The environments of a branch deploy all at once, unless environments.yml
+# gives them waves: the job of each wave after the first, deploy-wave-<n>,
+# starts once no job of an earlier wave failed, and a wave with nothing to
+# deploy holds nothing up. pyfabricops cicd-init writes one job per wave of
+# environments.yml, and the CI checks that they match.
+#
 # Before the first run (pyfabricops cicd-check tells what is missing):
 # - One GitHub environment (Settings > Environments) per environment of
 #   environments.yml deployed by a branch, of the same name, such as "dev"
@@ -37,6 +43,7 @@ on:
   push:
     paths:
       - fabric-workspace/**
+      - fabric-workspace.ids.json
       - apps/**
       - environments.yml
       - requirements.txt

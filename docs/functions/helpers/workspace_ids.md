@@ -47,4 +47,34 @@ item still referring to the source must not be sent: it would read and
 write the source workspace. The
 [template repository](https://github.com/alisonpezzott/pyfabricops-template) does this, one item type at a time.
 
+## From a record of the source
+
+The source need not be read when the deployment runs, as when it lives in
+another tenant, whose identity cannot read it. `snapshot_workspace()`
+records what the map needs of it, with an identity that can read it, and
+`WorkspaceIdMap.from_snapshot()` maps from that record, reading only the
+target:
+
+```python
+record = snapshot_workspace("Sales-DEV", "workspace")   # identity of dev
+Path("ids.json").write_text(json.dumps(record, indent=2, sort_keys=True))
+
+# later, with the identity of the client's tenant
+record = json.loads(Path("ids.json").read_text())
+problems = snapshot_problems(record, "workspace")
+if problems:
+    raise SystemExit("\n".join(problems))
+ids = WorkspaceIdMap.from_snapshot(record, "Sales-CLIENT", staging)
+ids.translate(staging)
+```
+
+The record holds the ID of the workspace and, for each item, its type,
+display name, ID and logical ID, and the endpoints of the eventhouses,
+lakehouses and warehouses. It holds no secret, but IDs of a workspace: keep
+it where the items are. `snapshot_problems()` names each item of a folder
+the record lacks, or whose logical ID is not the recorded one, as when it
+was made, renamed, or deleted and made again since: its ID would reach the
+target untranslated. The `pyfabricops snapshot` command writes it for a
+repository (see [Several tenants](../../cicd/environments.md#several-tenants)).
+
 ::: pyfabricops.helpers.workspace_ids

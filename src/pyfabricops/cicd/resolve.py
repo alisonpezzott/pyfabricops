@@ -25,6 +25,12 @@ never correctness.
 It prints the plan, and writes it for the pipeline: the output matrix in
 GitHub Actions, the output variables <env>_workspace and <env>_apps in
 Azure Pipelines.
+
+The environments of a wave after the first (``wave`` in environments.yml)
+go in a matrix of their own in GitHub Actions, matrix_<n> and any_<n>, which
+the job of that wave reads once the jobs of the waves before it succeeded.
+Azure Pipelines orders the stages itself, from the list of its deploy
+pipeline.
 """
 
 from __future__ import annotations
@@ -41,13 +47,16 @@ from typing import Any
 
 from .config import (
     CONFIG_NAME,
+    IDS_NAME,
     SOURCE_NAME,
     App,
     Environment,
     for_branch,
     parse,
+    read_all,
     root,
     source_folder,
+    waves,
 )
 
 # A change to any of these may change what any deployment does, such as
@@ -64,7 +73,9 @@ EVERYTHING = (
     "scripts/environments.py",
     "scripts/common.py",
 )
-WORKSPACE_PATHS = (f"{SOURCE_NAME}/", "scripts/deploy.py")
+# The record of the IDs of dev changes what an environment of another tenant
+# gets.
+WORKSPACE_PATHS = (f"{SOURCE_NAME}/", "scripts/deploy.py", IDS_NAME)
 APP_SCRIPT = "scripts/deploy_app.py"
 COMPONENTS = ("all", "workspace", "apps")
 
@@ -76,6 +87,8 @@ class Target:
     environment: str
     workspace: bool
     apps: tuple[str, ...]
+    # The wave of the environment, from 1.
+    wave: int = 1
 
     def as_row(self) -> dict[str, Any]:
         """The row of the matrix of GitHub Actions."""
@@ -291,19 +304,35 @@ def plan(
             ):
                 apps.append(name)
         if workspace or apps:
-            targets.append(Target(environment.name, workspace, tuple(apps)))
+            targets.append(
+                Target(
+                    environment.name, workspace, tuple(apps), environment.wave
+                )
+            )
     return targets
 
 
-def publish(targets: Sequence[Target], environments: Sequence[str]) -> None:
-    """Write the plan where the pipeline reads it."""
+def publish(
+    targets: Sequence[Target],
+    environments: Sequence[str],
+    later_waves: Sequence[int] = (),
+) -> None:
+    """
+    Write the plan where the pipeline reads it. In GitHub Actions, the
+    targets of wave 1 are matrix and any, and those of each later wave of
+    the file, matrix_<n> and any_<n>, written even when empty, as the job
+    of every wave reads its own.
+    """
     by_name = {t.environment: t for t in targets}
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        matrix = {"include": [t.as_row() for t in targets]}
         with open(output, "a", encoding="utf-8") as file:
-            file.write(f"matrix={json.dumps(matrix)}\n")
-            file.write(f"any={'true' if targets else 'false'}\n")
+            for wave in (1, *(w for w in later_waves if w > 1)):
+                rows = [t.as_row() for t in targets if t.wave == wave]
+                suffix = "" if wave == 1 else f"_{wave}"
+                matrix = {"include": rows}
+                file.write(f"matrix{suffix}={json.dumps(matrix)}\n")
+                file.write(f"any{suffix}={'true' if rows else 'false'}\n")
     if os.environ.get("TF_BUILD") == "True":
         for name in environments:
             target = by_name.get(name)
@@ -347,9 +376,10 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     args = parser.parse_args(argv)
     branch = args.branch.removeprefix("refs/heads/")
     environments = for_branch(branch)
+    later = [w for w in waves(read_all()) if w > 1]
     if not environments:
         print(f"Branch {branch} deploys to no environment.")
-        publish([], [])
+        publish([], [], later)
         return 0
     if args.manual:
         found = Changes(None, None)
@@ -360,9 +390,13 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     else:
         found = changes(args.base)
     targets = plan(environments, found, args.components, branch, has_items())
-    names = [e.name for e in environments]
-    for name in names:
-        target = next((t for t in targets if t.environment == name), None)
+    for environment in sorted(environments, key=lambda e: (e.wave, e.name)):
+        name = environment.name
+        if environment.wave > 1:
+            name = f"{name} (wave {environment.wave})"
+        target = next(
+            (t for t in targets if t.environment == environment.name), None
+        )
         if target is None:
             print(f"{name}: nothing changed.")
             continue
@@ -370,5 +404,5 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             f"app {app}" for app in target.apps
         ]
         print(f"{name}: {', '.join(parts)}.")
-    publish(targets, [e.name for e in environments])
+    publish(targets, [e.name for e in environments], later)
     return 0

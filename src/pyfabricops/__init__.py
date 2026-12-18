@@ -268,7 +268,12 @@ from .helpers.warehouses import (
     get_warehouse_config,
     list_valid_warehouses,
 )
-from .helpers.workspace_ids import IdReferences, WorkspaceIdMap
+from .helpers.workspace_ids import (
+    IdReferences,
+    WorkspaceIdMap,
+    snapshot_problems,
+    snapshot_workspace,
+)
 from .helpers.workspaces import get_workspace_config
 from .items.data_agents import publish_data_agent
 from .items.data_pipelines import (
@@ -780,6 +785,8 @@ __all__ = [
     "get_tables_mirroring_status",
     "start_mirroring",
     "start_mirroring_and_wait",
+    "snapshot_problems",
+    "snapshot_workspace",
     "stop_mirroring",
     "publish_environment",
     "read_json",
