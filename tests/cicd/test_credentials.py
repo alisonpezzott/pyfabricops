@@ -52,12 +52,15 @@ def test_an_environment_without_tenant_takes_any(
     common.check_tenant(environments()["test"])
 
 
-def test_dev_connected_to_git_in_another_tenant_stops_the_run() -> None:
-    found = environments()
-    with pytest.raises(SystemExit) as error:
-        common.check_same_tenant(found["dev"], found["prod"])
-    assert "another tenant" in str(error.value)
-    common.check_same_tenant(found["dev"], found["test"])
+def test_only_an_environment_of_a_known_other_tenant_is_across() -> None:
+    # prod gives another tenant than dev; test gives none, so it is read
+    # as being in the tenant of dev, as before.
+    assert [e.name for e in config.across_tenants(parse(CONFIG))] == ["prod"]
+
+
+def test_nothing_is_across_tenants_without_the_tenant_of_dev() -> None:
+    text = CONFIG.replace(f", tenant: {TENANT_A}", "")
+    assert config.across_tenants(parse(text)) == []
 
 
 def test_hide_removes_secrets_and_ids() -> None:
