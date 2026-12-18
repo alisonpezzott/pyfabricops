@@ -21,6 +21,13 @@
 # A stage starts once no stage it waits for failed; a skipped one, of
 # another branch or with nothing to deploy, holds nothing up.
 #
+# An environment of another tenant than the one connected to Git (the
+# recordFrom parameter) cannot read dev, so it translates the IDs of dev
+# from fabric-workspace.ids.json: when the repository holds none, the
+# Record stage, with the variable group of dev, writes it with pyfabricops
+# snapshot and hands it to the stages of those environments as an
+# artifact. A committed one is used instead.
+#
 # Before the first run (pyfabricops cicd-check tells what is missing):
 # - One variable group per environment (Pipelines > Library), named
 #   fabric-<environment>, such as fabric-prod, with FAB-TENANT-ID,
@@ -52,6 +59,10 @@ parameters:
     default:
       - { name: dev, after: [] }
       - { name: prod, after: [] }
+  - name: recordFrom
+    displayName: The environment connected to Git, whose IDs the Record stage records
+    type: string
+    default: ''
   - name: components
     displayName: What a manual run deploys
     type: string
@@ -124,11 +135,53 @@ stages:
               # To find the last build of this pipeline that succeeded.
               SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
+  # The IDs of dev, for the environments of another tenant, when the
+  # repository holds no fabric-workspace.ids.json.
+  - ${{ if ne(parameters.recordFrom, '') }}:
+      - stage: Record
+        displayName: Record the IDs of ${{ parameters.recordFrom }}
+        dependsOn: Resolve
+        condition: >
+          and(succeeded(),
+          eq(dependencies.Resolve.outputs['Plan.Plan.record'], 'true'))
+        variables:
+          - group: fabric-${{ parameters.recordFrom }}
+        jobs:
+          - job: Record
+            steps:
+              - checkout: self
+
+              - task: UsePythonVersion@0
+                inputs:
+                  versionSpec: "3.14"
+
+              - task: Cache@2
+                displayName: Restore the pip cache
+                inputs:
+                  key: 'pip | "$(Agent.OS)" | requirements.txt'
+                  path: $(PIP_CACHE_DIR)
+
+              - script: pip install --quiet -r requirements.txt
+                displayName: Install pyfabricops
+
+              - script: pyfabricops snapshot
+                displayName: Record the IDs of ${{ parameters.recordFrom }}
+                env:
+                  FAB_TENANT_ID: $(FAB-TENANT-ID)
+                  FAB_CLIENT_ID: $(FAB-CLIENT-ID)
+                  FAB_CLIENT_SECRET: $(FAB-CLIENT-SECRET)
+
+              - publish: fabric-workspace.ids.json
+                artifact: fabric-workspace-ids
+                displayName: Hand the record over
+
   - ${{ each environment in parameters.environments }}:
       - stage: Deploy_${{ replace(environment.name, '-', '_') }}
         displayName: Deploy to ${{ environment.name }}
         dependsOn:
           - Resolve
+          - ${{ if ne(parameters.recordFrom, '') }}:
+              - Record
           - ${{ each before in environment.after }}:
               - Deploy_${{ replace(before, '-', '_') }}
         condition: >
@@ -142,6 +195,8 @@ stages:
             value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment.name, '-', '_') }}_workspace'] ]
           - name: APPS
             value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment.name, '-', '_') }}_apps'] ]
+          - name: RECORD
+            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment.name, '-', '_') }}_record'] ]
         jobs:
           - deployment: Deploy
             displayName: Deploy to ${{ environment.name }}
@@ -165,6 +220,18 @@ stages:
 
                     - script: pip install --quiet -r requirements.txt
                       displayName: Install pyfabricops
+
+                    # The record of the IDs of dev the Record stage made,
+                    # for an environment of another tenant.
+                    - download: current
+                      artifact: fabric-workspace-ids
+                      displayName: Take the record of the IDs of dev
+                      condition: and(succeeded(), eq(variables.RECORD, 'true'))
+
+                    - script: >
+                        cp "$(Pipeline.Workspace)/fabric-workspace-ids/fabric-workspace.ids.json" .
+                      displayName: Put the record in the repository
+                      condition: and(succeeded(), eq(variables.RECORD, 'true'))
 
                     - script: >
                         pyfabricops deploy

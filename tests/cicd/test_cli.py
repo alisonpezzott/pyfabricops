@@ -91,3 +91,25 @@ def test_an_unknown_command_is_refused() -> None:
     with pytest.raises(SystemExit) as raised:
         main(["publish"])
     assert raised.value.code == 2
+
+
+def test_a_refused_token_ends_the_command_in_a_line(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyfabricops as pf
+    from pyfabricops.cicd import resolve
+
+    app = "33333333-3333-3333-3333-333333333333"
+
+    def refuse(*args: object, **kwargs: object) -> int:
+        raise pf.AuthenticationError(
+            'Token request failed: 401 - {"error_description":"AADSTS7000215:'
+            f" Invalid client secret for app '{app}'. Trace ID: x\"}}"
+        )
+
+    monkeypatch.setattr(resolve, "main", refuse)
+    with pytest.raises(SystemExit) as stop:
+        main(["--root", str(repository), "resolve"])
+    message = str(stop.value.code)
+    assert "AADSTS7000215" in message and app not in message
+    assert stop.value.__cause__ is None and stop.value.__suppress_context__

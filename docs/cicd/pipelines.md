@@ -15,8 +15,9 @@ On every pull request, `ci`:
    DevOps, the `environments` parameter of `azure-pipelines/deploy.yml`
    lists its environments and their waves, and on GitHub Actions,
    `.github/workflows/deploy.yml` has a job per wave; and, when an
-   environment is in another tenant than dev connected to Git, checks that
-   `fabric-workspace.ids.json` records every item of `fabric-workspace/`
+   environment is in another tenant than dev connected to Git and
+   `fabric-workspace.ids.json` is committed, checks that it records every
+   item of `fabric-workspace/`
    (see [The record of the IDs of dev](environments.md#the-record-of-the-ids-of-dev));
 2. runs the tests of `tests/` with pytest, but those of
    `tests/post_deploy/`; none is fine;
@@ -32,13 +33,17 @@ On a push to a branch that deploys, `deploy`:
    environments the branch deploys to and, for each one, whether its
    workspace or which of its apps changed since the last run of the
    pipeline that succeeded on that branch;
-2. runs one job per environment that has something to deploy, with the
+2. when an environment of another tenant than dev deploys its workspace
+   and the repository holds no `fabric-workspace.ids.json`, records the
+   IDs of dev in a job with the credentials of dev (`pyfabricops
+   snapshot`) and hands the record to the jobs of those environments;
+3. runs one job per environment that has something to deploy, with the
    credentials of that environment: `pyfabricops deploy --environment
    <name>`, then Node.js and `pyfabricops deploy-app` for its apps. They
    run all at once, or wave after wave when `environments.yml` gives
    [waves](environments.md#waves): a wave starts once no job of an earlier
    wave failed;
-3. runs the tests of `tests/post_deploy/` at the end of each job, with the
+4. runs the tests of `tests/post_deploy/` at the end of each job, with the
    credentials of the environment and its name in `ENVIRONMENT`.
 
 A deployment that failed leaves its change to the next run, which compares
@@ -63,6 +68,7 @@ by hand at any time.
 | Credentials | a variable group `fabric-<environment>` per environment | the secrets of the GitHub environment of each environment |
 | Environments of a run | one stage per entry of the `environments` parameter; only those `resolve` names run | one job per environment `resolve` names, from a matrix |
 | Waves | each stage waits for the stages of the lower waves (`after` of its entry) | a job per wave, `deploy-wave-<n>`, from a matrix of its own |
+| The record of the IDs of dev | the stage `Record`, with the variable group of the environment of the `recordFrom` parameter | the job `record`, in the GitHub environment of dev |
 | Adding an environment | its entry, its variable group, and `pyfabricops cicd-init` again for the `environments` parameter | its entry, and its GitHub environment; `pyfabricops cicd-init` again for a new wave |
 | Approval | an Approval check on the environment | required reviewers on the environment |
 | One run at a time | an Exclusive Lock check on each environment | `concurrency`, per environment |

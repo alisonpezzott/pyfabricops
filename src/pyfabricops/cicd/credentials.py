@@ -11,14 +11,17 @@ from .env at the root of the repository (a local run).
 from __future__ import annotations
 
 import getpass
+import json
 import logging
 import os
 import re
 import sys
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from .config import Environment, root
 
@@ -40,6 +43,10 @@ TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 _SECRETS: set[str] = set()
 # The names hide() writes in place of the IDs they stand for, in lower case.
 _NAMES: dict[str, str] = {}
+# A variable Azure DevOps left as it is, as $(FAB-CLIENT-SECRET) stays when
+# the variable group has no variable of that name.
+_DESCRIPTION = re.compile(r'"error_description"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_MACRO = re.compile(r"\$\([^)]*\)")
 
 
 def load_credentials(environment: str | None = None) -> None:
@@ -60,7 +67,58 @@ def load_credentials(environment: str | None = None) -> None:
             "or .env (see .env.example), or in the environment of the "
             "pipeline."
         )
+    check_expanded(os.environ)
     _SECRETS.add(os.environ["FAB_CLIENT_SECRET"])
+
+
+def check_expanded(values: Mapping[str, str]) -> None:
+    """
+    Exit when a credential is a variable Azure DevOps did not expand, such
+    as $(FAB-CLIENT-SECRET): the variable group of the environment has no
+    variable of that name, as when it is written with _ in place of -.
+    """
+    unexpanded = [
+        f"{name} is {values[name]}"
+        for name in CREDENTIALS
+        if _MACRO.fullmatch(values.get(name, "").strip())
+    ]
+    if unexpanded:
+        raise SystemExit(
+            f"{'; '.join(unexpanded)}: Azure DevOps left the variable as it "
+            "is, as the variable group of the environment has no variable of "
+            "that name. Name them FAB-TENANT-ID, FAB-CLIENT-ID and "
+            "FAB-CLIENT-SECRET, with hyphens."
+        )
+
+
+def env_values(environment: str) -> dict[str, str]:
+    """
+    The credentials .env.<environment> gives, if any: not those of .env,
+    which may be another environment's.
+    """
+    file = root() / f".env.{environment}"
+    if not file.is_file():
+        return {}
+    return {
+        k: v for k, v in dotenv_values(file).items() if k in CREDENTIALS and v
+    }
+
+
+@contextmanager
+def using(values: Mapping[str, str]) -> Iterator[None]:
+    """The process environment with these credentials, for a while."""
+    saved = {k: os.environ.get(k) for k in CREDENTIALS}
+    for key in CREDENTIALS:
+        os.environ.pop(key, None)
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def check_tenant(environment: Environment) -> None:
@@ -118,6 +176,23 @@ def fabric_token() -> Token:
     _SECRETS.add(token.value)
     mask(token.value)
     return token
+
+
+def token_failure(error: BaseException) -> str:
+    """
+    What a refused token request says, fit for a log: the reason Entra
+    gives (AADSTS...), with no traceback, ID or secret.
+    """
+    text = str(error)
+    found = _DESCRIPTION.search(text)
+    if found:
+        text = json.loads(f'"{found.group(1)}"')
+    text = re.split(r"\s*Trace ID:", text, maxsplit=1)[0].strip()
+    return (
+        f"Could not get a token for the service principal: {hide(text)} "
+        "Check FAB_TENANT_ID, FAB_CLIENT_ID and FAB_CLIENT_SECRET of the "
+        "environment."
+    )
 
 
 def keep_secret(secret: str) -> None:

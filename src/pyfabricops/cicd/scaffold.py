@@ -64,6 +64,7 @@ from .config import (
     Environment,
     after,
     parse,
+    record_from,
     waves,
 )
 from .config import root as root_folder
@@ -362,6 +363,35 @@ def azure_list(text: str, entries: Sequence[tuple[str, Sequence[str]]]) -> str:
     return "".join(lines[: default + 1] + items + lines[end:])
 
 
+def azure_record(text: str, source: str) -> str:
+    """
+    deploy.yml of Azure DevOps whose recordFrom parameter names the
+    environment whose IDs the Record stage records, or none.
+    """
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == "- name: recordFrom"
+        ),
+        None,
+    )
+    if start is None:
+        raise SystemExit("azure-pipelines/deploy.yml: no recordFrom.")
+    default = next(
+        i
+        for i in range(start, len(lines))
+        if lines[i].strip().startswith("default:")
+    )
+    indent = lines[default][
+        : len(lines[default]) - len(lines[default].lstrip())
+    ]
+    value = source or "''"
+    lines[default] = f"{indent}default: {value}\n"
+    return "".join(lines)
+
+
 def github_waves(text: str, later: Sequence[int]) -> str:
     """
     deploy.yml of GitHub Actions with a job per wave after the first: a copy
@@ -390,25 +420,31 @@ def github_waves(text: str, later: Sequence[int]) -> str:
     jobs: list[str] = []
     before = ["deploy"]
     for wave in later:
-        copy = job.replace("  deploy:\n", f"  deploy-wave-{wave}:\n", 1)
-        copy = copy.replace(
-            "    needs: resolve\n",
-            f"    needs: [resolve, {', '.join(before)}]\n",
-            1,
-        )
-        copy = copy.replace(
-            "    if: needs.resolve.outputs.any == 'true'\n",
-            "    if: >-\n"
-            "      ${{ !cancelled() && needs.resolve.result == 'success'\n"
-            "      && !contains(needs.*.result, 'failure')\n"
-            f"      && needs.resolve.outputs.any_{wave} == 'true' }}}}\n",
-            1,
-        )
-        copy = copy.replace(
-            "fromJSON(needs.resolve.outputs.matrix)",
-            f"fromJSON(needs.resolve.outputs.matrix_{wave})",
-            1,
-        )
+        copy = job
+        for old, new in (
+            ("  deploy:\n", f"  deploy-wave-{wave}:\n"),
+            (
+                "    name: Deploy ${{ matrix.environment }}\n",
+                f"    name: Deploy ${{{{ matrix.environment }}}} (wave {wave})\n",
+            ),
+            (
+                "    needs: [resolve, record]\n",
+                f"    needs: [resolve, record, {', '.join(before)}]\n",
+            ),
+            (
+                "      && needs.resolve.outputs.any == 'true' }}\n",
+                f"      && needs.resolve.outputs.any_{wave} == 'true' }}}}\n",
+            ),
+            (
+                "fromJSON(needs.resolve.outputs.matrix)",
+                f"fromJSON(needs.resolve.outputs.matrix_{wave})",
+            ),
+        ):
+            if copy.count(old) != 1:
+                raise SystemExit(
+                    "github/deploy.yml: the deploy job is not as expected."
+                )
+            copy = copy.replace(old, new)
         jobs.append(
             f"\n  # Wave {wave}: once no job of an earlier wave failed.\n"
         )
@@ -432,6 +468,7 @@ def pipeline(
                 if e.branches
             ],
         )
+        text = azure_record(text, record_from(environments))
     if source == "github/deploy.yml":
         text = github_waves(text, [w for w in waves(environments) if w > 1])
     return MARK.format(version=__version__) + "\n" + text

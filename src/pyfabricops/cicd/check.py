@@ -26,8 +26,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,9 +48,9 @@ from .config import (
     parse,
     root,
 )
-from .credentials import CREDENTIALS, fabric_token, hide, keep_secret
+from .credentials import CREDENTIALS, fabric_token, hide, keep_secret, using
 from .scaffold import LEGACY, MARKED, PIPELINES, REQUIREMENTS
-from .snapshot import has_items, record_problems
+from .snapshot import EMPTY, IN_RUN, record_status
 
 API = "https://api.fabric.microsoft.com/v1"
 # The value environments.yml of pyfabricops-template held for a workspace.
@@ -202,27 +201,34 @@ def check_repository(
         checks.append(
             Check("repository", "github-workflows", "fail", mismatch)
         )
-    if across_tenants(environments):
-        problems = record_problems(environments, folder)
-        if problems:
-            checks.append(
-                Check("repository", IDS_NAME, "fail", " ".join(problems))
+    status, problems = record_status(environments, folder)
+    if problems:
+        checks.append(
+            Check("repository", IDS_NAME, "fail", " ".join(problems))
+        )
+    elif status == EMPTY:
+        checks.append(
+            Check(
+                "repository",
+                IDS_NAME,
+                "pass",
+                "no item in fabric-workspace yet: nothing to record",
             )
-        elif not has_items(folder):
-            # Nothing to record yet: needed once dev commits an item.
-            checks.append(
-                Check(
-                    "repository",
-                    IDS_NAME,
-                    "pass",
-                    "no item in fabric-workspace yet: nothing to record; "
-                    "run pyfabricops snapshot once dev commits one",
-                )
+        )
+    elif status == IN_RUN:
+        checks.append(
+            Check(
+                "repository",
+                IDS_NAME,
+                "pass",
+                "not committed: each run records the IDs of dev for the "
+                "environments of another tenant",
             )
-        else:
-            checks.append(
-                Check("repository", IDS_NAME, "pass", "every item recorded")
-            )
+        )
+    elif across_tenants(environments):
+        checks.append(
+            Check("repository", IDS_NAME, "pass", "every item recorded")
+        )
     ignore = folder / ".gitignore"
     ignored = (
         ignore.read_text(encoding="utf-8").splitlines()
@@ -268,23 +274,6 @@ def credentials(name: str, folder: Path) -> tuple[dict[str, str], str]:
             if values:
                 return values, file.name
     return {}, ""
-
-
-@contextmanager
-def using(values: Mapping[str, str]) -> Iterator[None]:
-    """The process environment with these credentials, for a while."""
-    saved = {k: os.environ.get(k) for k in CREDENTIALS}
-    for key in CREDENTIALS:
-        os.environ.pop(key, None)
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
 def fabric(path: str, token: str) -> requests.Response:

@@ -635,6 +635,17 @@ def across_tenants(
     ]
 
 
+def record_from(environments: Sequence[Environment]) -> str:
+    """
+    The environment whose IDs a run records for those of another tenant:
+    the one connected to Git, when an environment is in another tenant;
+    otherwise none ("").
+    """
+    if not across_tenants(environments):
+        return ""
+    return next(e.name for e in environments if e.git_connected)
+
+
 def waves(environments: Sequence[Environment]) -> list[int]:
     """The waves of the environments a branch deploys to, in order."""
     return sorted({e.wave for e in environments if e.branches})
@@ -692,6 +703,14 @@ def azure_pipelines_mismatch(
         ),
         [],
     )
+    recorded = next(
+        (
+            str(p.get("default") or "")
+            for p in (parameters or {}).get("parameters") or []
+            if p.get("name") == "recordFrom"
+        ),
+        "",
+    )
     # Each entry is a name, or { name, after } since waves.
     listed: dict[str, list[str]] = {}
     for entry in raw:
@@ -704,13 +723,22 @@ def azure_pipelines_mismatch(
     wanted = {
         e.name: after(e, environments) for e in environments if e.branches
     }
-    if listed == wanted:
+    source = record_from(environments)
+    if listed == wanted and recorded == source:
         return None
     where = (
         pipeline.relative_to(base).as_posix()
         if pipeline.is_relative_to(base)
         else pipeline
     )
+    if listed == wanted:
+        return (
+            f"The recordFrom parameter of {where} names "
+            f"{recorded or 'nothing'}; {CONFIG_NAME} needs "
+            f"{source or 'nothing'} (the environment connected to Git, when "
+            "another is in another tenant). Run pyfabricops cicd-init to "
+            "write it again."
+        )
     if sorted(listed) != sorted(wanted):
         return (
             f"The environments parameter of {where} lists "
