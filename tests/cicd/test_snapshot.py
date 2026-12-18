@@ -12,6 +12,7 @@ import pytest
 
 import pyfabricops as pf
 from pyfabricops.cicd import config, snapshot, workspace
+from pyfabricops.cicd.check import check_repository
 
 TENANT_A = "11111111-1111-1111-1111-111111111111"
 TENANT_B = "22222222-2222-2222-2222-222222222222"
@@ -209,3 +210,31 @@ def test_a_deploy_to_another_tenant_maps_from_the_record(
     # The workspace of dev, in tenant A, is never looked up.
     assert resolved == ["Sales"]
     assert mapped == [(RECORD, CLIENT)]
+
+
+def test_without_items_the_check_says_there_is_nothing_to_record(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Before dev commits an item: no record is needed, and none is
+    # claimed to hold every item.
+    for platform in (repository / "fabric-workspace").rglob(".platform"):
+        platform.unlink()
+    checks, _ = check_repository(repository)
+    (record,) = [c for c in checks if c.name == config.IDS_NAME]
+    assert record.status == "pass"
+    assert "nothing to record" in record.detail
+    assert "every item recorded" not in record.detail
+
+    assert snapshot.main(["--check"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing to record" in out
+    assert "every item of fabric-workspace is recorded" not in out
+
+
+def test_with_a_complete_record_the_check_says_every_item(
+    repository: Path,
+) -> None:
+    write_record(repository)
+    checks, _ = check_repository(repository)
+    (record,) = [c for c in checks if c.name == config.IDS_NAME]
+    assert (record.status, record.detail) == ("pass", "every item recorded")
