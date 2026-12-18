@@ -1,0 +1,7 @@
+# Codecov settings: https://docs.codecov.com/docs/codecov-yaml
+#
+# The bot comments on a pull request only when the change lowers the
+# project's coverage. Any other result is still on codecov.io and, if the
+# Codecov app is installed, in the pull request's status checks.
+comment:
+  require_changes: "coverage_drop"
