@@ -15,8 +15,11 @@
 # Azure DevOps needs the environment of a deployment job when the pipeline
 # is compiled, before any file is read, so the environments parameter below
 # lists the environments of environments.yml that a branch deploys to, by
-# the same names; the CI pipeline checks that they match. To add one, such
-# as another client, add it to both.
+# the same names, each with those of an earlier wave, whose stages it waits
+# for (after); the CI pipeline checks that they match. To add one, such as
+# another client, add it to environments.yml and run pyfabricops cicd-init.
+# A stage starts once no stage it waits for failed; a skipped one, of
+# another branch or with nothing to deploy, holds nothing up.
 #
 # Before the first run (pyfabricops cicd-check tells what is missing):
 # - One variable group per environment (Pipelines > Library), named
@@ -47,8 +50,8 @@ parameters:
     displayName: The environments of environments.yml a branch deploys to
     type: object
     default:
-      - dev
-      - prod
+      - { name: dev, after: [] }
+      - { name: prod, after: [] }
   - name: components
     displayName: What a manual run deploys
     type: string
@@ -70,6 +73,7 @@ trigger:
   paths:
     include:
       - fabric-workspace
+      - fabric-workspace.ids.json
       - apps
       - environments.yml
       - requirements.txt
@@ -121,23 +125,27 @@ stages:
               SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
   - ${{ each environment in parameters.environments }}:
-      - stage: Deploy_${{ replace(environment, '-', '_') }}
-        displayName: Deploy to ${{ environment }}
-        dependsOn: Resolve
+      - stage: Deploy_${{ replace(environment.name, '-', '_') }}
+        displayName: Deploy to ${{ environment.name }}
+        dependsOn:
+          - Resolve
+          - ${{ each before in environment.after }}:
+              - Deploy_${{ replace(before, '-', '_') }}
         condition: >
-          and(succeeded(), or(
-          eq(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment, '-', '_') }}_workspace'], 'true'),
-          ne(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment, '-', '_') }}_apps'], '')))
+          and(not(failed()), not(canceled()),
+          eq(dependencies.Resolve.result, 'Succeeded'), or(
+          eq(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment.name, '-', '_') }}_workspace'], 'true'),
+          ne(dependencies.Resolve.outputs['Plan.Plan.${{ replace(environment.name, '-', '_') }}_apps'], '')))
         variables:
-          - group: fabric-${{ environment }}
+          - group: fabric-${{ environment.name }}
           - name: WORKSPACE
-            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment, '-', '_') }}_workspace'] ]
+            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment.name, '-', '_') }}_workspace'] ]
           - name: APPS
-            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment, '-', '_') }}_apps'] ]
+            value: $[ stageDependencies.Resolve.Plan.outputs['Plan.${{ replace(environment.name, '-', '_') }}_apps'] ]
         jobs:
           - deployment: Deploy
-            displayName: Deploy to ${{ environment }}
-            environment: ${{ environment }}
+            displayName: Deploy to ${{ environment.name }}
+            environment: ${{ environment.name }}
             strategy:
               runOnce:
                 deploy:
@@ -160,7 +168,7 @@ stages:
 
                     - script: >
                         pyfabricops deploy
-                        --environment ${{ environment }}
+                        --environment ${{ environment.name }}
                       displayName: Deploy the workspace
                       condition: and(succeeded(), eq(variables.WORKSPACE, 'true'))
                       env:
@@ -190,7 +198,7 @@ stages:
 
                     - script: >
                         pyfabricops deploy-app
-                        --environment ${{ environment }} --apps "$(APPS)"
+                        --environment ${{ environment.name }} --apps "$(APPS)"
                         ${{ iif(parameters.force, '--force', '') }}
                       displayName: Deploy the apps
                       condition: and(succeeded(), ne(variables.APPS, ''))
@@ -215,7 +223,7 @@ stages:
                         pytest -q tests/post_deploy
                       displayName: Tests after the deploy
                       env:
-                        ENVIRONMENT: ${{ environment }}
+                        ENVIRONMENT: ${{ environment.name }}
                         FAB_TENANT_ID: $(FAB-TENANT-ID)
                         FAB_CLIENT_ID: $(FAB-CLIENT-ID)
                         FAB_CLIENT_SECRET: $(FAB-CLIENT-SECRET)

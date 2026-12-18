@@ -67,7 +67,10 @@ the Fabric APIs (below): no API does it.
   *Service principals can use Fabric APIs* in the tenant settings, for the
   service principal or a security group it belongs to.
 - **A Contributor of each workspace it deploys to**, able to read the
-  items of dev when dev is connected to Git.
+  items of dev when dev is connected to Git, in the tenant of dev. An
+  environment of another tenant reads them from `fabric-workspace.ids.json`
+  instead: run `pyfabricops snapshot` once dev holds its items, and commit
+  it (see [Several tenants](environments.md#several-tenants)).
 - **A shareable cloud connection per environment** to each SQL server and
   database an import model reads, with the service principal as a user of
   it. The deployment finds it by server and database, so no connection name
@@ -201,7 +204,7 @@ pyfabricops cicd-check --plan
 
 ```text
 PASS  repository  environments.yml: valid
-PASS  repository  .github/workflows/deploy.yml: of 0.18.2
+PASS  repository  .github/workflows/deploy.yml: of 0.19.0
 PASS  repository  requirements.txt: ok
 PASS  dev         credentials: from .env.dev
 PASS  dev         tenant: matches

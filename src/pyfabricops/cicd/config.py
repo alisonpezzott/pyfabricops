@@ -34,7 +34,14 @@ environments a branch deploys to.
 
 Several environments may share a branch, such as the production of each
 client of a consultancy, each in its own tenant: a push to that branch
-deploys to every one of them, each with its own credentials.
+deploys to every one of them, each with its own credentials, all at once,
+or in waves: an environment of ``wave: 2`` waits for every environment of
+wave 1 the run deploys, and starts only when they all succeeded.
+
+An environment in another tenant than the one connected to Git cannot read
+it, so its runs translate the IDs of dev from ``fabric-workspace.ids.json``,
+the record ``pyfabricops snapshot`` writes of the workspace connected to
+Git.
 
 The repository is the nearest folder, from the current one up, that holds
 ``environments.yml``, unless ``set_root`` names another.
@@ -67,6 +74,12 @@ LEGACY_NAME = "environments"
 APPS_NAME = "apps"
 # The items of the workspace, as Fabric Git integration writes them.
 SOURCE_NAME = "fabric-workspace"
+# The record of the IDs of the workspace connected to Git, for the
+# environments of another tenant, which cannot read it.
+IDS_NAME = "fabric-workspace.ids.json"
+# The deploy pipeline of each platform.
+AZURE_DEPLOY = "azure-pipelines/deploy.yml"
+GITHUB_DEPLOY = ".github/workflows/deploy.yml"
 
 _root: Path | None = None
 
@@ -119,6 +132,11 @@ def source_folder() -> Path:
     return root() / SOURCE_NAME
 
 
+def ids_file() -> Path:
+    """The record of the IDs of the workspace connected to Git."""
+    return root() / IDS_NAME
+
+
 TOP_KEYS = {"apps", "defaults", "environments"}
 KEYS = {
     "workspace",
@@ -130,6 +148,7 @@ KEYS = {
     "connections",
     "keep",
     "apps",
+    "wave",
 }
 # What defaults may give: what an environment deployed through the API
 # usually shares with the others.
@@ -207,6 +226,9 @@ class Environment:
     keep: tuple[re.Pattern[str], ...] = ()
     # Its Fabric Apps, by the folder of each.
     apps: Mapping[str, App] = field(default_factory=dict)
+    # Its wave: a run deploys it once every environment of a lower wave it
+    # deploys succeeded.
+    wave: int = 1
 
     @property
     def where(self) -> str:
@@ -459,6 +481,9 @@ def _environment(
                 problems.append(f"{where}: keep {entry!r}: {error}.")
     apps, wrong = _apps(where, content.get("apps"), declared, str(workspace))
     problems += wrong
+    wave = content.get("wave", 1)
+    if isinstance(wave, bool) or not isinstance(wave, int) or wave < 1:
+        problems.append(f"{where}: wave is not a whole number from 1.")
     if problems:
         return None, problems
     return (
@@ -473,6 +498,7 @@ def _environment(
             connections=dict(connections),
             keep=tuple(patterns),
             apps=apps,
+            wave=wave,
         ),
         [],
     )
@@ -586,6 +612,49 @@ def git_environment() -> Environment | None:
     return next((e for e in read_all() if e.git_connected), None)
 
 
+def across_tenants(
+    environments: Sequence[Environment] | None = None,
+) -> list[Environment]:
+    """
+    The environments in another tenant than the one connected to Git.
+
+    Their service principal cannot read the workspace connected to Git, so
+    their runs translate its IDs from the record of ``pyfabricops
+    snapshot``. Only environments whose tenant the file gives, as the one
+    connected to Git does, are known to be in another tenant.
+    """
+    if environments is None:
+        environments = read_all()
+    connected = next((e for e in environments if e.git_connected), None)
+    if connected is None or connected.tenant is None:
+        return []
+    return [
+        e
+        for e in environments
+        if not e.git_connected and e.tenant and e.tenant != connected.tenant
+    ]
+
+
+def waves(environments: Sequence[Environment]) -> list[int]:
+    """The waves of the environments a branch deploys to, in order."""
+    return sorted({e.wave for e in environments if e.branches})
+
+
+def after(
+    environment: Environment, environments: Sequence[Environment]
+) -> list[str]:
+    """
+    The environments a branch deploys to that come before this one: those
+    of a lower wave. A run waits only for those it deploys; the others,
+    such as those of another branch, are skipped and hold nothing up.
+    """
+    return sorted(
+        e.name
+        for e in environments
+        if e.branches and e.wave < environment.wave
+    )
+
+
 def for_branch(branch: str) -> list[Environment]:
     """
     The environments a branch deploys to, in the order of their names.
@@ -611,11 +680,11 @@ def azure_pipelines_mismatch(
     """
     base = root()
     if pipeline is None:
-        pipeline = base / "azure-pipelines" / "deploy.yml"
+        pipeline = base / AZURE_DEPLOY
     if not pipeline.is_file():
         return None
     parameters = yaml.safe_load(pipeline.read_text(encoding="utf-8-sig"))
-    listed = next(
+    raw = next(
         (
             p.get("default") or []
             for p in (parameters or {}).get("parameters") or []
@@ -623,19 +692,74 @@ def azure_pipelines_mismatch(
         ),
         [],
     )
-    deployed = sorted(e.name for e in environments if e.branches)
-    if sorted(listed) == deployed:
+    # Each entry is a name, or { name, after } since waves.
+    listed: dict[str, list[str]] = {}
+    for entry in raw:
+        if isinstance(entry, dict):
+            listed[str(entry.get("name"))] = sorted(
+                map(str, entry.get("after") or [])
+            )
+        else:
+            listed[str(entry)] = []
+    wanted = {
+        e.name: after(e, environments) for e in environments if e.branches
+    }
+    if listed == wanted:
         return None
     where = (
         pipeline.relative_to(base).as_posix()
         if pipeline.is_relative_to(base)
         else pipeline
     )
+    if sorted(listed) != sorted(wanted):
+        return (
+            f"The environments parameter of {where} lists "
+            f"{', '.join(sorted(listed)) or 'nothing'}; it must list the "
+            f"environments of {CONFIG_NAME} that have a branch: "
+            f"{', '.join(sorted(wanted)) or 'none'}. Run pyfabricops "
+            "cicd-init to write it again."
+        )
     return (
-        f"The environments parameter of {where} lists "
-        f"{', '.join(sorted(listed)) or 'nothing'}; it must list the "
-        f"environments of {CONFIG_NAME} that have a branch: "
-        f"{', '.join(deployed) or 'none'}."
+        f"The environments parameter of {where} does not order the "
+        f"environments by the waves of {CONFIG_NAME}: run pyfabricops "
+        "cicd-init to write it again."
+    )
+
+
+def github_pipeline_mismatch(
+    environments: Sequence[Environment],
+    pipeline: Path | None = None,
+) -> str | None:
+    """
+    What the deploy workflow of GitHub Actions lacks or has too many, if
+    any: one job per wave after the first, deploy-wave-<n>. A repository
+    without that workflow (on Azure DevOps) has nothing to match.
+    """
+    base = root()
+    if pipeline is None:
+        pipeline = base / GITHUB_DEPLOY
+    if not pipeline.is_file():
+        return None
+    workflow = yaml.safe_load(pipeline.read_text(encoding="utf-8-sig"))
+    jobs = (workflow or {}).get("jobs") or {}
+    found = sorted(
+        int(name.removeprefix("deploy-wave-"))
+        for name in jobs
+        if re.fullmatch(r"deploy-wave-\d+", str(name))
+    )
+    wanted = [w for w in waves(environments) if w > 1]
+    if found == wanted:
+        return None
+    where = (
+        pipeline.relative_to(base).as_posix()
+        if pipeline.is_relative_to(base)
+        else pipeline
+    )
+    listed = ", ".join(map(str, wanted)) or "none"
+    return (
+        f"{where} has no job for each wave after the first of "
+        f"{CONFIG_NAME} ({listed}): run pyfabricops cicd-init to write it "
+        "again."
     )
 
 
@@ -663,10 +787,22 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         for environment in environments:
             targets = ", ".join(environment.branches) or "no pipeline"
             apps = ", ".join(environment.apps) or "no app"
-            print(f"{environment.name}: {targets}; {apps}")
-        mismatch = azure_pipelines_mismatch(environments)
-        if mismatch:
-            raise SystemExit(mismatch)
+            wave = f"; wave {environment.wave}" if environment.wave > 1 else ""
+            print(f"{environment.name}: {targets}; {apps}{wave}")
+        problems = [
+            m
+            for m in (
+                azure_pipelines_mismatch(environments),
+                github_pipeline_mismatch(environments),
+            )
+            if m
+        ]
+        # Imported here: it reads the items with the pyfabricops package.
+        from .snapshot import record_problems
+
+        problems += record_problems(environments)
+        if problems:
+            raise SystemExit("\n".join(problems))
         return 0
     if args.names:
         print("\n".join(names()))

@@ -38,6 +38,11 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "resolve",
         "tell a pipeline run what to deploy, and to which environments",
     ),
+    "snapshot": (
+        "snapshot",
+        "record the IDs of the workspace connected to Git, for the "
+        "environments of another tenant",
+    ),
     "environments": (
         "config",
         "list or check the environments of environments.yml",

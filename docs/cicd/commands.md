@@ -24,6 +24,7 @@ and no ID: the log of `deploy` names a workspace by its environment, such as
 | [`cicd-check`](#cicd-check) | Checks the repository and the access to each environment. |
 | [`deploy`](#deploy) | Deploys the items of `fabric-workspace/` to an environment. |
 | [`deploy-app`](#deploy-app) | Deploys the Fabric Apps of `apps/` to an environment. |
+| [`snapshot`](#snapshot) | Records the IDs of the workspace connected to Git, for the environments of another tenant. |
 | [`resolve`](#resolve) | Tells a pipeline run what to deploy, and to which environments. |
 | [`environments`](#environments) | Lists or checks the environments of `environments.yml`. |
 | [`export-apps`](#export-apps) | Writes the Fabric Apps of the workspace connected to Git into the repository. |
@@ -140,6 +141,29 @@ CLI. See [Fabric Apps](fabric-apps.md#from-its-rayfin-project-in-apps).
 | `--bind-only` | Binds the semantic models and stops. |
 | `--placeholder` | With `--bind-only`: placeholder IDs, no lookup and no secret, for the CI. |
 | `--force` | Allows schema changes that lose data (`rayfin up --force`). |
+
+## snapshot
+
+Writes `fabric-workspace.ids.json`, beside `environments.yml`: the ID of
+the workspace connected to Git and, for each of its items, its type, name,
+ID and logical ID, and the endpoints of its lakehouses, warehouses and
+eventhouses. A deploy to an environment of another tenant than the one
+connected to Git translates the IDs of dev from it, as its service
+principal cannot read dev (see
+[The record of the IDs of dev](environments.md#the-record-of-the-ids-of-dev)).
+It reads the workspace with the credentials of the environment connected
+to Git, from `.env.<environment>` or `.env`, and prints no ID. Commit the
+file; run it again when an item is made, renamed, or deleted and made
+again in dev.
+
+```bash
+pyfabricops snapshot
+pyfabricops snapshot --check
+```
+
+| Option | What it does |
+| :--- | :--- |
+| `--check` | Tells whether the record holds every item of `fabric-workspace/`, with its logical ID, and calls nothing. Exits with 1 when it does not. |
 
 ## resolve
 

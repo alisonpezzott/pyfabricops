@@ -43,7 +43,7 @@ environments:
 
 The pipelines name no environment: they pass their branch, and every
 environment whose `branch` matches is deployed, each in its own job, with
-its own credentials and approvals.
+its own credentials and approvals, all at once, or in [waves](#waves).
 
 ## Keys of an environment
 
@@ -58,6 +58,7 @@ its own credentials and approvals.
 | `connections` | The connection of this environment in place of each connection of dev, both by name or by ID. Every ID of the one of dev in the items becomes the ID of the other, as the source of a mirrored database, the connection of a shortcut or of a copy activity. A mirrored database also gets the database its new connection names. The service principal must be a user of both: a name it cannot see stops the run, and an ID it cannot see leaves the database of a mirrored database as it is, which the run says. Prefer names. |
 | `keep` | The names of the items `--allow-deletions` leaves in the workspace although the repository does not have them, as regular expressions matched against the whole display name, such as `"Sandbox .*"`. Escape `.`, `(` and the other special characters of a literal name. |
 | `apps` | The Fabric Apps of the environment, by folder of `apps/`, each with the semantic models it reads (see [Fabric Apps](fabric-apps.md)). |
+| `wave` | The [wave](#waves) of the environment among those of its branch, a whole number from 1, which it is without the key. A run deploys it once no environment of a lower wave failed. |
 
 `defaults` gives `tenant`, `valueSet`, `parameters`, `connections` or
 `keep` to every environment that does not give its own; an environment
@@ -72,43 +73,121 @@ To add an environment, such as `test` from `release/*`, add it under
 `environments:` with `branch: release/*`, then:
 
 - **GitHub Actions:** the GitHub environment `test`, with its secrets.
-  Nothing else.
+  Nothing else, unless it brings a new wave: then `pyfabricops cicd-init`,
+  which writes a job per wave in `.github/workflows/deploy.yml`.
 - **Azure DevOps:** the variable group `fabric-test`, the environment
-  `test`, and its name in the `environments` parameter of
-  `azure-pipelines/deploy.yml`, which must know its environments before it
-  reads any file. `pyfabricops cicd-init` writes that list again from
-  `environments.yml`, and the CI checks that it matches.
+  `test`, and its entry in the `environments` parameter of
+  `azure-pipelines/deploy.yml`, which must know its environments, and the
+  waves they wait for, before it reads any file. `pyfabricops cicd-init`
+  writes that list again from `environments.yml`, and the CI checks that
+  it matches.
+
+## Waves
+
+The environments of a branch deploy all at once, each in its own job, and
+one failing leaves the others. With `wave`, they deploy in order instead:
+those of wave 2 start once every environment of wave 1 the run deploys
+succeeded, those of wave 3 after wave 2, and so on. Such as production of
+your own first, and the clients only once it went well:
+
+```yaml
+environments:
+  prod:
+    workspace: Sales-PRD
+    branch: main                 # wave 1, without the key
+  prod-client-a:
+    workspace: Sales
+    branch: main
+    tenant: <tenant-of-client-a>
+    wave: 2
+  prod-client-b:
+    workspace: Sales
+    branch: main
+    tenant: <tenant-of-client-b>
+    wave: 2
+```
+
+- An environment of a wave waits for those of every lower wave, its
+  approvals included: a wave whose approval is pending holds the next one.
+- One failure in a wave stops every later wave; the others of the same
+  wave still run.
+- A wave with nothing to deploy, as when nothing changed for it, or whose
+  environments are of another branch, holds nothing up.
+- On GitHub Actions, each wave after the first is a job of its own,
+  `deploy-wave-<n>`, as a matrix has no order among its rows; on Azure
+  DevOps, the stage of each environment waits for the stages of the lower
+  waves. `pyfabricops cicd-init` writes them from `environments.yml`, and
+  the CI checks that they match: run it again after changing a wave.
 
 ## Several tenants
 
 Each environment has its own credentials, so each one may live in its own
-tenant:
+tenant. The same solution for several clients is one environment per
+client, all with `branch: main` and each with its `tenant`: a push to
+`main` deploys to every client, each with the service principal of its
+tenant and its own approvals, at once or in [waves](#waves).
 
-- **The same solution for several clients.** One environment per client,
-  all with `branch: main` and each with its `tenant`. A push to `main`
-  deploys to every client in parallel, each with the service principal of
-  its tenant and its own approvals; one failing leaves the others.
+```yaml
+environments:
+  prod-client-a:
+    workspace: Sales
+    branch: main
+    tenant: <tenant-of-client-a>
+  prod-client-b:
+    workspace: Sales
+    branch: main
+    tenant: <tenant-of-client-b>
+```
 
-    ```yaml
-    environments:
-      prod-client-a:
-        workspace: Sales
-        branch: main
-        tenant: <tenant-of-client-a>
-      prod-client-b:
-        workspace: Sales
-        branch: main
-        tenant: <tenant-of-client-b>
-    ```
+How dev is written does not change what the clients get:
 
-- **dev in one tenant, prod in another.** The items must then hold no ID
-  of dev: the repository has no environment connected to Git, and Power BI
-  Desktop writes it. With dev connected to Git, the run translates the IDs
-  of dev by reading the dev workspace with the credentials of prod, which
-  another tenant refuses: when both environments give their `tenant` and
-  they differ, the run says so and stops before anything is sent. The
-  connections of `connections` are then given by the ID of the one of dev,
-  which the service principal of prod cannot see by name.
+- **No environment connected to Git.** Power BI Desktop writes the
+  repository, which holds no ID of a workspace: every environment is
+  deployed from it, in any tenant. Only variable libraries, semantic models
+  and reports go this way.
+- **dev connected to Git.** The items hold the IDs of dev, which a run
+  translates into those of its workspace. In the tenant of dev, it reads
+  them from the workspace of dev. In another tenant, which the file tells
+  when it gives the `tenant` of both, the service principal cannot read
+  dev: the run reads them from `fabric-workspace.ids.json`, which
+  `pyfabricops snapshot` writes, beside `environments.yml`. Every item type
+  goes, lakehouses and notebooks included.
+
+### The record of the IDs of dev
+
+```bash
+pyfabricops snapshot     # with the credentials of dev, from .env.dev
+git add fabric-workspace.ids.json
+```
+
+The record holds the ID of the workspace of dev and, for each of its
+items, its type, name, ID and logical ID, and the SQL endpoint of the
+lakehouses and warehouses and the URIs of the eventhouses. A run of another
+tenant reads it in place of dev, and reads only its own workspace: what a
+client gets comes from the commit alone.
+
+Write it again, and commit it, when an item is made, renamed, or deleted
+and made again in dev, as its ID changes then. Until then:
+
+- `pyfabricops environments --check`, which the CI runs on every pull
+  request, and `pyfabricops cicd-check` name each item of
+  `fabric-workspace/` the record lacks, or whose logical ID is not the one
+  recorded, and fail;
+- a run of `develop` warns, once dev is updated, so you know before the
+  pull request to `main`;
+- a deploy to another tenant stops before it calls Fabric.
+
+`pyfabricops snapshot --check` tells whether the record fits, and calls
+nothing.
+
+Two things do not travel between tenants whatever the record: a OneLake
+shortcut to another workspace than dev, which stays as it is and which
+another tenant cannot reach, and the data of the lakehouses and
+warehouses, which the deployment never copies.
+
+The connections of `connections` are given by the ID of the one of dev
+for an environment of another tenant: its service principal cannot see
+the connection of dev by name.
 
 !!! warning "The data of clients"
     Workspace names, tenant IDs and connection names in `environments.yml`

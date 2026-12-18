@@ -82,25 +82,6 @@ def check_tenant(environment: Environment) -> None:
         )
 
 
-def check_same_tenant(source: Environment, target: Environment) -> None:
-    """
-    Exit when the environment connected to Git, whose items are read, and
-    the one to deploy to are in different tenants.
-
-    The service principal of the target reads the workspace of the source
-    to translate its IDs, which it cannot do in another tenant. Keep the
-    repository without an environment connected to Git (Power BI Desktop
-    writes it) to deploy across tenants.
-    """
-    if source.tenant and target.tenant and source.tenant != target.tenant:
-        raise SystemExit(
-            f"{target.where}: in another tenant than {source.name}, which "
-            "is connected to Git and whose IDs a run translates with the "
-            f"credentials of {target.name}. Across tenants, deploy from a "
-            "repository with no environment connected to Git."
-        )
-
-
 @dataclass(frozen=True)
 class Token:
     """An access token of the service principal, and how long it lasts."""

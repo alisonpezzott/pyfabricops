@@ -100,10 +100,12 @@ deploys to the environment whose branch is main, when only one is.
 
 When the file gives the tenant of the environment, a run whose credentials
 are of another tenant stops before it calls Fabric. The environment
-connected to Git is read with the credentials of the target, so it must be
-in the same tenant: across tenants, the repository has no environment
-connected to Git. A repository with no item deploys nothing and calls
-nothing.
+connected to Git is read with the credentials of the target, in the same
+tenant. In another tenant, which the file tells when it gives the tenant of
+both, it cannot be read: the IDs of dev come from fabric-workspace.ids.json,
+the record pyfabricops snapshot writes, and the run stops before it calls
+Fabric when the record misses an item of the repository. A repository with
+no item deploys nothing and calls nothing.
 
 A Fabric App that Fabric Git integration wrote in the repository, with
 its built frontend, is created or updated from that definition, after the
@@ -193,20 +195,22 @@ from typing import Any
 import pyfabricops as pf
 
 from .config import (
+    IDS_NAME,
     Environment,
+    across_tenants,
     for_branch,
     git_environment,
     read_environment,
     source_folder,
 )
 from .credentials import (
-    check_same_tenant,
     check_tenant,
     hide,
     keep_name,
     load_credentials,
     public_log,
 )
+from .snapshot import load_record, record_problems
 
 ItemKey = tuple[str, str]
 # The parameters of each semantic model, by model and parameter name.
@@ -1652,30 +1656,45 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     ):
         print(f"{args.source.name} has no item: nothing to deploy.")
         return 0
+    # In another tenant than the one connected to Git, whose workspace its
+    # service principal cannot read: the IDs of dev come from the record.
+    record: Mapping[str, Any] | None = None
+    if environment.name in {e.name for e in across_tenants()}:
+        record = load_record()
     load_credentials(environment.name)
     check_tenant(environment)
-    if connected is not None and not environment.git_connected:
-        check_same_tenant(connected, environment)
     pf.set_auth_provider("env")
     if environment.git_connected:
         workspace = require_workspace(
             args.workspace or environment.workspace, environment.name
         )
-        return update_from_git(
+        code = update_from_git(
             workspace,
             environment.name,
             apply=not (args.plan or args.reconcile),
             strict=not args.plan,
             deployed_apps=deploy_app_items(environment),
         )
+        # The environments of another tenant would stop on it: said now,
+        # before the pull request that reaches them.
+        for problem in record_problems():
+            print(f"Warning: {problem}")
+        return code
     print(f"Reading the workspace of {environment.name}...")
     target = require_workspace(
         args.workspace or environment.workspace, environment.name
     )
     source: str | None = None
-    if connected is not None:
+    if record is not None and connected is not None:
+        source = str(record["workspace"])
+        print(
+            f"The IDs of {connected.name} are those of {IDS_NAME}: "
+            f"{environment.name} is in another tenant."
+        )
+    elif connected is not None:
         source = require_workspace(connected.workspace, connected.name)
-        if source == target:
+    if connected is not None and source is not None:
+        if source.lower() == target.lower():
             raise SystemExit(
                 f"The workspace to deploy to is that of {connected.name}, "
                 "which is connected to Git."
@@ -1713,7 +1732,11 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 f"Translating the IDs of {connected.name if connected else ''}"
                 f" into those of {environment.name}..."
             )
-            ids = pf.WorkspaceIdMap.load(source, target, staging)
+            ids = (
+                pf.WorkspaceIdMap.from_snapshot(record, target, staging)
+                if record is not None
+                else pf.WorkspaceIdMap.load(source, target, staging)
+            )
             ids.translate(staging)
         # The types a run manages: those that hold no ID of a workspace,
         # unless the IDs of dev are translated.

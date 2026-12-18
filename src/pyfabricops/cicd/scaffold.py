@@ -62,7 +62,9 @@ from .config import (
     NOT_CONNECTED,
     SOURCE_NAME,
     Environment,
+    after,
     parse,
+    waves,
 )
 from .config import root as root_folder
 
@@ -204,7 +206,8 @@ GIT_COMMENT = """\
   # connected to its branch, on the fabric-workspace folder. No run deploys
   # its items; a run of its branch updates it from Git, and pyfabricops
   # deploy reads its items to translate their IDs into those of the
-  # others."""
+  # others; those of another tenant read them from fabric-workspace.ids.json,
+  # which pyfabricops snapshot writes."""
 
 TENANT_COMMENT = """\
     # The tenant of the workspace. When given, a run whose credentials are
@@ -226,6 +229,10 @@ EXAMPLES = """\
     # expressions matched against the whole display name.
     # keep:
     #   - "Sandbox .*"
+
+    # The wave of the environment among those of its branch: a run deploys
+    # it once no environment of a lower wave failed. Without it, wave 1.
+    # wave: 2
 """
 
 # The order of the keys of an environment in the file.
@@ -319,8 +326,11 @@ def template(name: str) -> str:
     return (TEMPLATES / name).read_text(encoding="utf-8")
 
 
-def azure_list(text: str, names: Sequence[str]) -> str:
-    """deploy.yml of Azure DevOps with these names in its environments."""
+def azure_list(text: str, entries: Sequence[tuple[str, Sequence[str]]]) -> str:
+    """
+    deploy.yml of Azure DevOps with these environments in its parameter,
+    each with those of an earlier wave, whose stages it waits for.
+    """
     lines = text.splitlines(keepends=True)
     start = next(
         (
@@ -345,8 +355,67 @@ def azure_list(text: str, names: Sequence[str]) -> str:
         and (len(lines[end]) - len(lines[end].lstrip()) > len(indent))
     ):
         end += 1
-    items = [f"{indent}  - {name}\n" for name in names]
+    items = [
+        f"{indent}  - {{ name: {name}, after: [{', '.join(before)}] }}\n"
+        for name, before in entries
+    ]
     return "".join(lines[: default + 1] + items + lines[end:])
+
+
+def github_waves(text: str, later: Sequence[int]) -> str:
+    """
+    deploy.yml of GitHub Actions with a job per wave after the first: a copy
+    of the deploy job, deploy-wave-<n>, that reads matrix_<n> and starts once
+    no job of an earlier wave failed. A matrix has no order among its rows,
+    hence a job per wave.
+    """
+    if not later:
+        return text
+    lines = text.splitlines(keepends=True)
+    outputs = next(
+        i
+        for i, line in enumerate(lines)
+        if line.strip() == "any: ${{ steps.plan.outputs.any }}"
+    )
+    start = next(i for i, line in enumerate(lines) if line == "  deploy:\n")
+    indent = lines[outputs][
+        : len(lines[outputs]) - len(lines[outputs].lstrip())
+    ]
+    added = [
+        f"{indent}{key}_{wave}: ${{{{ steps.plan.outputs.{key}_{wave} }}}}\n"
+        for wave in later
+        for key in ("matrix", "any")
+    ]
+    job = "".join(lines[start:])
+    jobs: list[str] = []
+    before = ["deploy"]
+    for wave in later:
+        copy = job.replace("  deploy:\n", f"  deploy-wave-{wave}:\n", 1)
+        copy = copy.replace(
+            "    needs: resolve\n",
+            f"    needs: [resolve, {', '.join(before)}]\n",
+            1,
+        )
+        copy = copy.replace(
+            "    if: needs.resolve.outputs.any == 'true'\n",
+            "    if: >-\n"
+            "      ${{ !cancelled() && needs.resolve.result == 'success'\n"
+            "      && !contains(needs.*.result, 'failure')\n"
+            f"      && needs.resolve.outputs.any_{wave} == 'true' }}}}\n",
+            1,
+        )
+        copy = copy.replace(
+            "fromJSON(needs.resolve.outputs.matrix)",
+            f"fromJSON(needs.resolve.outputs.matrix_{wave})",
+            1,
+        )
+        jobs.append(
+            f"\n  # Wave {wave}: once no job of an earlier wave failed.\n"
+        )
+        jobs.append(copy)
+        before.append(f"deploy-wave-{wave}")
+    head = lines[: outputs + 1] + added + lines[outputs + 1 : start]
+    return "".join(head) + job + "".join(jobs)
 
 
 def pipeline(
@@ -355,7 +424,16 @@ def pipeline(
     """A pipeline of the platform, marked with the version that wrote it."""
     text = template(source)
     if source == "azure/deploy.yml":
-        text = azure_list(text, [e.name for e in environments if e.branches])
+        text = azure_list(
+            text,
+            [
+                (e.name, after(e, environments))
+                for e in environments
+                if e.branches
+            ],
+        )
+    if source == "github/deploy.yml":
+        text = github_waves(text, [w for w in waves(environments) if w > 1])
     return MARK.format(version=__version__) + "\n" + text
 
 

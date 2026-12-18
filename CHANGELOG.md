@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-18
+
+### Added
+- A repository with dev connected to Git deploys every item type to an
+  environment of another tenant, lakehouses and notebooks included, as for
+  an ISV or a consultancy delivering the same solution to several clients.
+  Such a run cannot read dev, so it translates the IDs of dev from
+  `fabric-workspace.ids.json`, the record the new `pyfabricops snapshot`
+  writes beside `environments.yml` with the credentials of dev, and reads
+  only its own workspace. The run used to stop on any environment whose
+  tenant differs from the one connected to Git.
+- `pyfabricops environments --check` (run by the CI on every pull
+  request), `cicd-check` and `snapshot --check` name each item of
+  `fabric-workspace/` the record lacks, or whose logical ID is not the
+  recorded one, as when it was made, renamed, or made again in dev since;
+  a run of `develop` warns about it, and a deploy to another tenant stops
+  before it calls Fabric.
+- `pf.snapshot_workspace()`, `pf.snapshot_problems()` and
+  `pf.WorkspaceIdMap.from_snapshot()`: the same record from the library.
+- `wave` in `environments.yml`: the environments of a branch deploy wave
+  after wave instead of all at once, as your own production before the
+  clients. A wave starts once no environment of an earlier wave failed; a
+  wave with nothing to deploy holds nothing up. On GitHub Actions each wave
+  after the first is a job of its own, `deploy-wave-<n>`; on Azure DevOps
+  each stage waits for those of the lower waves. Without `wave`, nothing
+  changes.
+
+### Changed
+- On Azure DevOps, each entry of the `environments` parameter of
+  `azure-pipelines/deploy.yml` is `{ name, after }`, with the environments
+  whose stages it waits for. Run `pyfabricops cicd-init` to write the
+  pipelines again; the CI still reads a list of names.
+- The deploy pipelines of both platforms also run on a change to
+  `fabric-workspace.ids.json`, which deploys the workspace.
+
+### Removed
+- `check_same_tenant` of `pyfabricops.cicd.credentials`: a deploy across
+  tenants reads the record instead of stopping.
+
 ## [0.18.2] - 2026-12-17
 
 ### Fixed

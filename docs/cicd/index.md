@@ -47,7 +47,7 @@ From then on, a merge to the branch of an environment deploys to it.
 | A **Power BI Pro** workspace, without a capacity | semantic models and reports; the environments may mix Pro and capacity |
 | **Fabric Apps** | from the workspace connected to Git, or one Rayfin project per folder of `apps/`, deployed after the workspace |
 | **One tenant** | one service principal per environment, or one for all |
-| **Several tenants** | dev in one tenant and prod in another, or the same solution for each client of a consultancy: one environment per client, each with the service principal of its tenant, all deployed by the same branch |
+| **Several tenants** | dev in one tenant and prod in another, or the same solution for each client of a consultancy or ISV: one environment per client, each with the service principal of its tenant, all deployed by the same branch, at once or in waves |
 
 The workspace can be written in two ways, which `environments.yml` tells
 apart:
@@ -56,8 +56,9 @@ apart:
   with `fabric-workspace/`. A run of `develop` only updates dev from Git;
   no item is deployed to it through the API. The items hold the IDs of
   dev, so for prod each dev ID becomes the ID of the same item in prod
-  before it is sent. Every item type pyfabricops deploys goes this way,
-  within one tenant.
+  before it is sent. Every item type pyfabricops deploys goes this way, in
+  any tenant: one of another tenant reads the IDs of dev from
+  `fabric-workspace.ids.json`, which `pyfabricops snapshot` writes.
 - **No workspace connected to Git.** Power BI Desktop saves a Power BI
   Project, which holds no workspace IDs, and the repository is the source
   of every environment, dev included, in any tenant. Only variable
@@ -72,7 +73,8 @@ compares no workspace, and a change to the workspace installs no Node.js.
 
 ```text
 .
-├── environments.yml                  every environment: workspace, branch, tenant, apps
+├── environments.yml                  every environment: workspace, branch, tenant, wave, apps
+├── fabric-workspace.ids.json         the IDs of dev, for the environments of another tenant
 ├── fabric-workspace/                 the items: Git folder of dev, or a Power BI Project
 ├── apps/<name>/                      one Fabric App (a Rayfin project) per folder, if any
 ├── tests/                            your tests: of the files, and of the workspace after a deploy
