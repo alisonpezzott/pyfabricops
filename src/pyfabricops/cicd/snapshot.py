@@ -184,7 +184,12 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
         problems = record_problems(environments)
         for problem in problems:
             print(problem)
-        if not problems:
+        if not problems and not has_items():
+            print(
+                f"No item in fabric-workspace yet: nothing to record. Run "
+                f"pyfabricops snapshot once {connected.name} commits one."
+            )
+        elif not problems:
             print(f"{IDS_NAME}: every item of fabric-workspace is recorded.")
         return 1 if problems else 0
     return write_record(connected)

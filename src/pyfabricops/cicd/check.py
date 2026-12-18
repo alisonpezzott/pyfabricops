@@ -51,7 +51,7 @@ from .config import (
 )
 from .credentials import CREDENTIALS, fabric_token, hide, keep_secret
 from .scaffold import LEGACY, MARKED, PIPELINES, REQUIREMENTS
-from .snapshot import record_problems
+from .snapshot import has_items, record_problems
 
 API = "https://api.fabric.microsoft.com/v1"
 # The value environments.yml of pyfabricops-template held for a workspace.
@@ -204,11 +204,25 @@ def check_repository(
         )
     if across_tenants(environments):
         problems = record_problems(environments, folder)
-        checks.append(
-            Check("repository", IDS_NAME, "fail", " ".join(problems))
-            if problems
-            else Check("repository", IDS_NAME, "pass", "every item recorded")
-        )
+        if problems:
+            checks.append(
+                Check("repository", IDS_NAME, "fail", " ".join(problems))
+            )
+        elif not has_items(folder):
+            # Nothing to record yet: needed once dev commits an item.
+            checks.append(
+                Check(
+                    "repository",
+                    IDS_NAME,
+                    "pass",
+                    "no item in fabric-workspace yet: nothing to record; "
+                    "run pyfabricops snapshot once dev commits one",
+                )
+            )
+        else:
+            checks.append(
+                Check("repository", IDS_NAME, "pass", "every item recorded")
+            )
     ignore = folder / ".gitignore"
     ignored = (
         ignore.read_text(encoding="utf-8").splitlines()

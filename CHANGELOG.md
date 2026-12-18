@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.1] - 2026-12-18
+
+### Fixed
+- `cicd-check` and `snapshot --check` said every item of
+  `fabric-workspace/` was in `fabric-workspace.ids.json` while the folder
+  held no item yet and the record did not exist, so the record looked done
+  until dev committed its first item. They now say there is nothing to
+  record yet, and to run `pyfabricops snapshot` once dev commits an item.
+
 ## [0.19.0] - 2026-12-18
 
 ### Added
