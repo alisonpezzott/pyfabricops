@@ -5,30 +5,40 @@ another tenant.
 The items Fabric Git integration writes hold the IDs of dev, such as the
 default lakehouse of a notebook. A run translates them into those of the
 workspace it deploys to by reading dev, which the service principal of
-another tenant cannot do. So the IDs of dev are recorded in the repository,
-in ``fabric-workspace.ids.json``, beside ``environments.yml``, and the runs
-of another tenant translate from that record, reading only their own
-workspace: what reaches a client comes from the commit alone.
+another tenant cannot do. So such a run translates them from a record of
+the IDs of dev, ``fabric-workspace.ids.json``, and reads only its own
+workspace.
 
-The record holds no secret, but the IDs of the workspace of dev, which are
-the data of the client, as the rest of the repository is. Write it again,
-and commit it, when an item is made, renamed or made again in dev:
+The deploy pipeline makes the record in each run that needs it: a job with
+the credentials of dev runs ``pyfabricops snapshot`` and hands the record
+to the jobs of the other tenants, so nothing is to do by hand. A record
+committed beside ``environments.yml`` is used instead, so that what
+reaches a client comes from the commit alone; it must then be written
+again, and committed, when an item is made, renamed or made again in dev:
 ``pyfabricops environments --check``, which the CI runs on every pull
 request, and the deploy of another tenant stop while it misses an item of
 ``fabric-workspace``.
+
+On your machine, ``pyfabricops deploy`` and ``cicd-check --plan`` for an
+environment of another tenant make the record themselves from
+``.env.<environment connected to Git>`` when the repository has none.
+
+The record holds no secret, but the IDs of the workspace of dev, which are
+the data of the client, as the rest of the repository is.
 
 ::
 
     pyfabricops snapshot           # write the record, with the credentials
                                    # of the environment connected to Git
-    pyfabricops snapshot --check   # whether it fits the repository; calls
-                                   # nothing
+    pyfabricops snapshot --check   # whether a committed record fits the
+                                   # repository; calls nothing
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -46,13 +56,34 @@ from .config import (
     root,
     source_folder,
 )
-from .credentials import check_tenant, hide, load_credentials
+from .credentials import (
+    CREDENTIALS,
+    check_tenant,
+    env_values,
+    hide,
+    load_credentials,
+    using,
+)
+
+# What record_status() says of the record.
+UNNEEDED = "unneeded"  # no environment of another tenant reads it
+EMPTY = "empty"  # fabric-workspace holds no item yet
+IN_RUN = "in-run"  # none committed: each run that needs it makes it
+COMMITTED = "committed"  # committed, and read as it is
 
 
 def has_items(folder: Path | None = None) -> bool:
     """Whether fabric-workspace holds an item."""
     items = (folder or root()) / SOURCE_NAME
     return items.is_dir() and any(items.rglob(".platform"))
+
+
+def in_ci() -> bool:
+    """Whether the command runs in a pipeline."""
+    return (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        or os.environ.get("TF_BUILD") == "True"
+    )
 
 
 def read_record(folder: Path | None = None) -> tuple[Any, list[str]]:
@@ -67,31 +98,35 @@ def read_record(folder: Path | None = None) -> tuple[Any, list[str]]:
 
 
 def _hint(needing: Sequence[Environment], source: str) -> str:
-    """What to do about a record that does not fit, and why."""
+    """What to do about a committed record that does not fit, and why."""
     names = ", ".join(e.name for e in needing)
     return (
         f"{names} translate the IDs of {source} from it, as they are in "
         f"another tenant: run pyfabricops snapshot, with the credentials of "
-        f"{source}, and commit {IDS_NAME}."
+        f"{source}, and commit {IDS_NAME}; or delete it, and each run "
+        "records the IDs of dev itself."
     )
 
 
-def record_problems(
+def record_status(
     environments: Sequence[Environment] | None = None,
     folder: Path | None = None,
-) -> list[str]:
+) -> tuple[str, list[str]]:
     """
-    What keeps the record from translating the IDs of dev, when an
-    environment needs it; empty when none does, or the record fits every
-    item of fabric-workspace. folder is the repository, by default the one
-    the commands work on.
+    How the record stands, and what keeps a committed one from translating
+    the IDs of dev: none when no environment needs it, when fabric-workspace
+    holds no item, when none is committed (each run makes it), or when the
+    committed one fits every item. folder is the repository, by default the
+    one the commands work on.
     """
     folder = folder or root()
     if environments is None:
         environments = read_all()
     needing = across_tenants(environments)
-    if not needing or not has_items(folder):
-        return []
+    if not needing:
+        return UNNEEDED, []
+    if not (folder / IDS_NAME).is_file():
+        return (IN_RUN if has_items(folder) else EMPTY), []
     source = next(e.name for e in environments if e.git_connected)
     record, problems = read_record(folder)
     if not problems:
@@ -101,12 +136,73 @@ def record_problems(
         ]
     if problems:
         problems.append(_hint(needing, source))
-    return problems
+    return COMMITTED, problems
 
 
-def load_record() -> Mapping[str, Any]:
-    """The record, for a run of an environment of another tenant; exits
-    when it does not fit the repository."""
+def record_problems(
+    environments: Sequence[Environment] | None = None,
+    folder: Path | None = None,
+) -> list[str]:
+    """What keeps a committed record from translating the IDs of dev."""
+    return record_status(environments, folder)[1]
+
+
+def record_from_dev(connected: Environment) -> Mapping[str, Any]:
+    """
+    Record the workspace connected to Git with its own credentials, those
+    of .env.<environment>, for a local run of an environment of another
+    tenant when the repository has no record. In a pipeline the record job
+    hands the record over instead; exits when neither is there.
+    """
+    values = env_values(connected.name)
+    if not all(values.get(name) for name in CREDENTIALS):
+        where = (
+            "the record job of the deploy pipeline should have handed it "
+            "over: check that it ran"
+            if in_ci()
+            else f"give the credentials of {connected.name} in "
+            f".env.{connected.name}, or run pyfabricops snapshot"
+        )
+        raise SystemExit(
+            f"No {IDS_NAME}, from which the environments of another tenant "
+            f"translate the IDs of {connected.name}: {where}."
+        )
+    print(
+        f"Recording the IDs of {connected.name}, with the credentials of "
+        f".env.{connected.name}..."
+    )
+    with using(values):
+        check_tenant(connected)
+        pf.set_auth_provider("env")
+        try:
+            record = pf.snapshot_workspace(
+                connected.workspace, str(source_folder())
+            )
+        except (pf.ResourceNotFoundError, pf.RequestError) as error:
+            raise SystemExit(hide(f"{connected.where}: {error}")) from None
+    problems = pf.snapshot_problems(record, source_folder())
+    if problems:
+        raise SystemExit(
+            "\n".join(
+                [f"{connected.name}: {p}" for p in problems]
+                + [
+                    f"Those items of fabric-workspace are not in "
+                    f"{connected.name}: update its workspace from Git first."
+                ]
+            )
+        )
+    return record
+
+
+def load_record(connected: Environment) -> Mapping[str, Any]:
+    """
+    The record, for a run of an environment of another tenant: the one of
+    the repository, or of the pipeline's record job, when there is one, and
+    exits when it does not fit; otherwise made now from the credentials of
+    dev on this machine.
+    """
+    if not ids_file().is_file():
+        return record_from_dev(connected)
     problems = record_problems()
     if problems:
         raise SystemExit("\n".join(problems))
@@ -135,9 +231,14 @@ def write_record(environment: Environment) -> int:
     with open(file, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(text)
     verb = "written" if before is None else "written again"
+    after = (
+        "for the environments of another tenant"
+        if in_ci()
+        else "Commit it, or leave it out and each run records it"
+    )
     print(
         f"{IDS_NAME}: {verb}, {len(record['items'])} item(s) of "
-        f"{environment.name}. Commit it."
+        f"{environment.name}. {after}."
     )
     problems = pf.snapshot_problems(record, source_folder())
     for problem in problems:
@@ -181,13 +282,16 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
                 "no run reads the record."
             )
             return 0
-        problems = record_problems(environments)
+        status, problems = record_status(environments)
         for problem in problems:
             print(problem)
-        if not problems and not has_items():
+        if status == EMPTY:
+            print("No item in fabric-workspace yet: nothing to record.")
+        elif status == IN_RUN:
             print(
-                f"No item in fabric-workspace yet: nothing to record. Run "
-                f"pyfabricops snapshot once {connected.name} commits one."
+                f"No {IDS_NAME} committed: each run of the deploy pipeline "
+                f"records the IDs of {connected.name} for the environments of "
+                "another tenant."
             )
         elif not problems:
             print(f"{IDS_NAME}: every item of fabric-workspace is recorded.")

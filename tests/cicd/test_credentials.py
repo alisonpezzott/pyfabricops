@@ -128,3 +128,69 @@ def test_the_env_file_of_the_environment_comes_first(
         config.set_root(None)
     assert os.environ["FAB_TENANT_ID"] == "from-prod"
     assert os.environ["FAB_CLIENT_ID"] == "c"
+
+
+@pytest.mark.parametrize(
+    "secret", ["$(FAB-CLIENT-SECRET)", "$(FAB_CLIENT_SECRET)", " $(x) "]
+)
+def test_a_variable_azure_devops_did_not_expand_is_told(secret: str) -> None:
+    values = {
+        "FAB_TENANT_ID": TENANT_A,
+        "FAB_CLIENT_ID": "client",
+        "FAB_CLIENT_SECRET": secret,
+    }
+    with pytest.raises(SystemExit, match="with hyphens") as stop:
+        common.check_expanded(values)
+    assert "FAB_CLIENT_SECRET is" in str(stop.value)
+    assert "FAB_CLIENT_ID" not in str(stop.value).split(":")[0]
+
+
+def test_a_secret_with_a_dollar_inside_is_not_a_macro() -> None:
+    common.check_expanded(
+        {
+            "FAB_TENANT_ID": TENANT_A,
+            "FAB_CLIENT_ID": "client",
+            "FAB_CLIENT_SECRET": "a$(b)c",
+        }
+    )
+
+
+def test_load_credentials_stops_on_an_unexpanded_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.set_root(tmp_path)
+    monkeypatch.setenv("FAB_TENANT_ID", TENANT_A)
+    monkeypatch.setenv("FAB_CLIENT_ID", "$(FAB-CLIENT-ID)")
+    monkeypatch.setenv("FAB_CLIENT_SECRET", "secret")
+    try:
+        with pytest.raises(SystemExit, match="FAB_CLIENT_ID is"):
+            common.load_credentials("prod")
+    finally:
+        config.set_root(None)
+
+
+REFUSED = (
+    "Failed to retrieve token: Token request failed: 401 - "
+    '{"error":"invalid_client","error_description":"AADSTS7000215: Invalid '
+    "client secret provided. Ensure the secret being sent in the request is "
+    "the client secret value, not the client secret ID, for a secret added "
+    f"to app '{TENANT_B}'. Trace ID: 1 Correlation ID: 2 Timestamp: 3\","
+    '"error_codes":[7000215]}'
+)
+
+
+def test_a_refused_token_is_told_in_a_line_without_the_application() -> None:
+    message = common.token_failure(pf.AuthenticationError(REFUSED))
+    assert message.startswith(
+        "Could not get a token for the service principal: AADSTS7000215"
+    )
+    assert TENANT_B not in message
+    assert "Trace ID" not in message
+    assert "error_codes" not in message
+
+
+def test_any_other_token_failure_is_still_told_without_ids() -> None:
+    message = common.token_failure(
+        pf.AuthenticationError(f"Failed to retrieve token: {TENANT_B} down")
+    )
+    assert TENANT_B not in message and "down" in message

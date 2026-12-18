@@ -103,8 +103,10 @@ are of another tenant stops before it calls Fabric. The environment
 connected to Git is read with the credentials of the target, in the same
 tenant. In another tenant, which the file tells when it gives the tenant of
 both, it cannot be read: the IDs of dev come from fabric-workspace.ids.json,
-the record pyfabricops snapshot writes, and the run stops before it calls
-Fabric when the record misses an item of the repository. A repository with
+the record pyfabricops snapshot writes, which the record job of the deploy
+pipeline hands over, or the repository holds. The run stops before it calls
+Fabric when a committed record misses an item of the repository. With
+neither, a local run records dev itself, with .env.<environment of dev>. A repository with
 no item deploys nothing and calls nothing.
 
 A Fabric App that Fabric Git integration wrote in the repository, with
@@ -1659,8 +1661,10 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     # In another tenant than the one connected to Git, whose workspace its
     # service principal cannot read: the IDs of dev come from the record.
     record: Mapping[str, Any] | None = None
-    if environment.name in {e.name for e in across_tenants()}:
-        record = load_record()
+    if connected is not None and environment.name in {
+        e.name for e in across_tenants()
+    }:
+        record = load_record(connected)
     load_credentials(environment.name)
     check_tenant(environment)
     pf.set_auth_provider("env")

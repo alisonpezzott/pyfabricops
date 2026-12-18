@@ -57,8 +57,9 @@ apart:
   no item is deployed to it through the API. The items hold the IDs of
   dev, so for prod each dev ID becomes the ID of the same item in prod
   before it is sent. Every item type pyfabricops deploys goes this way, in
-  any tenant: one of another tenant reads the IDs of dev from
-  `fabric-workspace.ids.json`, which `pyfabricops snapshot` writes.
+  any tenant: one of another tenant reads the IDs of dev from a record,
+  `fabric-workspace.ids.json`, that the deploy pipeline makes with the
+  credentials of dev.
 - **No workspace connected to Git.** Power BI Desktop saves a Power BI
   Project, which holds no workspace IDs, and the repository is the source
   of every environment, dev included, in any tenant. Only variable
@@ -74,7 +75,7 @@ compares no workspace, and a change to the workspace installs no Node.js.
 ```text
 .
 ├── environments.yml                  every environment: workspace, branch, tenant, wave, apps
-├── fabric-workspace.ids.json         the IDs of dev, for the environments of another tenant
+├── fabric-workspace.ids.json         optional: the IDs of dev, for the environments of another tenant
 ├── fabric-workspace/                 the items: Git folder of dev, or a Power BI Project
 ├── apps/<name>/                      one Fabric App (a Rayfin project) per folder, if any
 ├── tests/                            your tests: of the files, and of the workspace after a deploy
