@@ -14,7 +14,9 @@ import importlib
 from collections.abc import Sequence
 
 from .._version import __version__
+from ..utils.exceptions import AuthenticationError
 from .config import set_root
+from .credentials import token_failure
 
 # The module of each subcommand, and what it does.
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -105,5 +107,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         set_root(args.root)
     module_name, _ = COMMANDS[args.command]
     module = importlib.import_module(f"{__package__}.{module_name}")
-    code: int = module.main(args.args, prog=f"pyfabricops {args.command}")
+    try:
+        code: int = module.main(args.args, prog=f"pyfabricops {args.command}")
+    except AuthenticationError as error:
+        # A refused secret is told in a line, not a traceback that names
+        # the application.
+        raise SystemExit(token_failure(error)) from None
     return code

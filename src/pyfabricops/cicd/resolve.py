@@ -31,6 +31,13 @@ go in a matrix of their own in GitHub Actions, matrix_<n> and any_<n>, which
 the job of that wave reads once the jobs of the waves before it succeeded.
 Azure Pipelines orders the stages itself, from the list of its deploy
 pipeline.
+
+An environment of another tenant than the one connected to Git translates
+the IDs of dev from fabric-workspace.ids.json. When the repository holds
+none, the run records it: resolve says so (record, and record on each row
+or <env>_record), and a job with the credentials of the environment
+connected to Git (source) writes it with pyfabricops snapshot, as an
+artifact the jobs of those environments download.
 """
 
 from __future__ import annotations
@@ -42,7 +49,7 @@ import subprocess
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .config import (
@@ -51,7 +58,9 @@ from .config import (
     SOURCE_NAME,
     App,
     Environment,
+    across_tenants,
     for_branch,
+    ids_file,
     parse,
     read_all,
     root,
@@ -89,6 +98,9 @@ class Target:
     apps: tuple[str, ...]
     # The wave of the environment, from 1.
     wave: int = 1
+    # Whether its deployment reads the record of the IDs of dev that the
+    # run makes, as it is of another tenant and the repository has none.
+    record: bool = False
 
     def as_row(self) -> dict[str, Any]:
         """The row of the matrix of GitHub Actions."""
@@ -96,6 +108,7 @@ class Target:
             "environment": self.environment,
             "workspace": self.workspace,
             "apps": ",".join(self.apps),
+            "record": self.record,
         }
 
 
@@ -312,10 +325,36 @@ def plan(
     return targets
 
 
+def with_record(
+    targets: Sequence[Target], environments: Sequence[Environment]
+) -> tuple[list[Target], str | None]:
+    """
+    The targets, those of another tenant marked when the run records the
+    IDs of dev for them, and the environment connected to Git that the
+    record is read from, when there is one to make.
+
+    A record in the repository is used as it is: the run makes none.
+    """
+    across = {e.name for e in across_tenants(environments)}
+    if not across or ids_file().is_file():
+        return list(targets), None
+    marked = [
+        replace(t, record=True)
+        if t.workspace and t.environment in across
+        else t
+        for t in targets
+    ]
+    if not any(t.record for t in marked):
+        return marked, None
+    source = next(e.name for e in environments if e.git_connected)
+    return marked, source
+
+
 def publish(
     targets: Sequence[Target],
     environments: Sequence[str],
     later_waves: Sequence[int] = (),
+    source: str | None = None,
 ) -> None:
     """
     Write the plan where the pipeline reads it. In GitHub Actions, the
@@ -333,15 +372,23 @@ def publish(
                 matrix = {"include": rows}
                 file.write(f"matrix{suffix}={json.dumps(matrix)}\n")
                 file.write(f"any{suffix}={'true' if rows else 'false'}\n")
+            file.write(f"record={'true' if source else 'false'}\n")
+            file.write(f"source={source or ''}\n")
     if os.environ.get("TF_BUILD") == "True":
+        print(
+            "##vso[task.setvariable variable=record;isOutput=true]"
+            f"{'true' if source else 'false'}"
+        )
         for name in environments:
             target = by_name.get(name)
             key = name.replace("-", "_")
             workspace = "true" if target and target.workspace else "false"
             apps = ",".join(target.apps) if target else ""
+            record = "true" if target and target.record else "false"
             for variable, value in (
                 (f"{key}_workspace", workspace),
                 (f"{key}_apps", apps),
+                (f"{key}_record", record),
             ):
                 print(
                     f"##vso[task.setvariable variable={variable};"
@@ -390,6 +437,13 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
     else:
         found = changes(args.base)
     targets = plan(environments, found, args.components, branch, has_items())
+    targets, source = with_record(targets, read_all())
+    if source:
+        print(
+            f"The run records the IDs of {source} for the environments of "
+            "another tenant, as the repository has no "
+            "fabric-workspace.ids.json."
+        )
     for environment in sorted(environments, key=lambda e: (e.wave, e.name)):
         name = environment.name
         if environment.wave > 1:
@@ -404,5 +458,5 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
             f"app {app}" for app in target.apps
         ]
         print(f"{name}: {', '.join(parts)}.")
-    publish(targets, [e.name for e in environments], later)
+    publish(targets, [e.name for e in environments], later, source)
     return 0

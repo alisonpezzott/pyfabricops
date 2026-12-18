@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -70,11 +71,22 @@ def write_record(folder: Path, record: Any = RECORD) -> None:
     (folder / config.IDS_NAME).write_text(json.dumps(record), encoding="utf-8")
 
 
-def test_a_missing_record_is_told_with_what_to_do(repository: Path) -> None:
+def test_without_a_record_each_run_makes_it(repository: Path) -> None:
+    assert snapshot.record_status() == (snapshot.IN_RUN, [])
+    checks, _ = check_repository(repository)
+    (record,) = [c for c in checks if c.name == config.IDS_NAME]
+    assert record.status == "pass"
+    assert "each run records the IDs of dev" in record.detail
+
+
+def test_a_committed_record_that_does_not_fit_is_told_with_what_to_do(
+    repository: Path,
+) -> None:
+    write_record(repository, {**RECORD, "items": []})
     problems = snapshot.record_problems()
-    assert problems[0] == f"{config.IDS_NAME}: missing."
     assert "client-b translate the IDs of dev" in problems[1]
     assert "pyfabricops snapshot" in problems[1]
+    assert "or delete it" in problems[1]
 
 
 def test_a_record_of_every_item_fits(repository: Path) -> None:
@@ -99,16 +111,23 @@ def test_no_record_is_needed_within_one_tenant(repository: Path) -> None:
     assert snapshot.record_problems() == []
 
 
-def test_environments_check_stops_on_a_missing_record(
+def test_environments_check_stops_on_a_record_that_does_not_fit(
     repository: Path,
 ) -> None:
-    with pytest.raises(SystemExit, match="missing"):
+    assert config.main(["--check"]) == 0
+    write_record(repository, {**RECORD, "items": []})
+    with pytest.raises(SystemExit, match="not in the record"):
         config.main(["--check"])
 
 
 def test_snapshot_check_exits_one_on_a_record_that_does_not_fit(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    assert snapshot.main(["--check"]) == 0
+    assert "each run of the deploy pipeline records" in (
+        capsys.readouterr().out
+    )
+    write_record(repository, {**RECORD, "items": []})
     assert snapshot.main(["--check"]) == 1
     write_record(repository)
     assert snapshot.main(["--check"]) == 0
@@ -160,12 +179,49 @@ def test_snapshot_with_the_credentials_of_another_tenant_stops(
         snapshot.main([])
 
 
-def test_a_deploy_to_another_tenant_stops_first_without_a_record(
-    repository: Path,
+def test_a_local_deploy_to_another_tenant_asks_for_the_credentials_of_dev(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # No credential is set: the record is checked before they are read.
-    with pytest.raises(SystemExit, match="missing"):
+    for name in ("GITHUB_ACTIONS", "TF_BUILD"):
+        monkeypatch.delenv(name, raising=False)
+    # No credential is set: the record is made before they are read.
+    with pytest.raises(SystemExit, match="credentials of dev in .env.dev"):
         workspace.main(["--environment", "client-b", "--plan"])
+
+
+def test_a_pipeline_deploy_without_the_record_tells_of_the_record_job(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(SystemExit, match="record job"):
+        workspace.main(["--environment", "client-b", "--plan"])
+
+
+def test_a_local_deploy_records_dev_with_the_credentials_of_dev(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repository / ".env.dev").write_text(
+        f"FAB_TENANT_ID={TENANT_A}\nFAB_CLIENT_ID=dev-client\n"
+        "FAB_CLIENT_SECRET=dev-secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FAB_TENANT_ID", TENANT_B)
+    monkeypatch.setenv("FAB_CLIENT_ID", "client")
+    monkeypatch.setenv("FAB_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(pf, "set_auth_provider", lambda provider: None)
+    seen: list[tuple[str, str]] = []
+
+    def snapshot_workspace(name: str, path: str) -> dict[str, Any]:
+        seen.append((name, os.environ["FAB_CLIENT_ID"]))
+        return RECORD
+
+    monkeypatch.setattr(pf, "snapshot_workspace", snapshot_workspace)
+    record = snapshot.load_record(config.git_environment())
+    assert record == RECORD
+    assert seen == [("Sales-DEV", "dev-client")]
+    # The credentials of the run are back, and no record is written.
+    assert os.environ["FAB_CLIENT_ID"] == "client"
+    assert not (repository / config.IDS_NAME).exists()
 
 
 class Stop(Exception):

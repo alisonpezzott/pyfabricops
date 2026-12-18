@@ -149,25 +149,47 @@ How dev is written does not change what the clients get:
   translates into those of its workspace. In the tenant of dev, it reads
   them from the workspace of dev. In another tenant, which the file tells
   when it gives the `tenant` of both, the service principal cannot read
-  dev: the run reads them from `fabric-workspace.ids.json`, which
-  `pyfabricops snapshot` writes, beside `environments.yml`. Every item type
-  goes, lakehouses and notebooks included.
+  dev: the run reads them from a record of the IDs of dev,
+  `fabric-workspace.ids.json`, that the deploy pipeline makes with the
+  credentials of dev in each run that needs it. Every item type goes,
+  lakehouses and notebooks included.
 
 ### The record of the IDs of dev
+
+The items Git integration writes carry the logical IDs of `.platform`, but
+not the IDs of the items of dev that they point to, such as the default
+lakehouse of a notebook. The record holds them: the ID of the workspace of
+dev and, for each of its items, its type, name, ID and logical ID, and the
+SQL endpoint of the lakehouses and warehouses and the URIs of the
+eventhouses. A run of another tenant reads it in place of dev, and reads
+only its own workspace.
+
+Nothing is to do by hand: when the repository holds no
+`fabric-workspace.ids.json`, the deploy pipeline makes it in each run that
+deploys the workspace of an environment of another tenant. A job with the
+credentials of dev, `record` on GitHub Actions or the stage `Record` on
+Azure DevOps, runs `pyfabricops snapshot` and hands the record to the jobs
+of those environments as an artifact; the record always fits the items of
+dev of that moment. `pyfabricops resolve` tells the pipeline when to.
+On GitHub Actions the job runs in the GitHub environment of dev, for its
+secrets: a rule of that environment applies to it too, so let `main`
+deploy to it and give it no required reviewer (`cicd-init` sets neither on
+dev).
+On your machine, `pyfabricops deploy` and `pyfabricops cicd-check --plan`
+of such an environment make it from `.env.<dev>` the same way, and write
+no file.
+
+To have what reaches a client come from the commit alone, commit the
+record instead:
 
 ```bash
 pyfabricops snapshot     # with the credentials of dev, from .env.dev
 git add fabric-workspace.ids.json
 ```
 
-The record holds the ID of the workspace of dev and, for each of its
-items, its type, name, ID and logical ID, and the SQL endpoint of the
-lakehouses and warehouses and the URIs of the eventhouses. A run of another
-tenant reads it in place of dev, and reads only its own workspace: what a
-client gets comes from the commit alone.
-
-Write it again, and commit it, when an item is made, renamed, or deleted
-and made again in dev, as its ID changes then. Until then:
+The runs then read it as it is, and make none. Write it again, and commit
+it, when an item is made, renamed, or deleted and made again in dev, as
+its ID changes then. Until then:
 
 - `pyfabricops environments --check`, which the CI runs on every pull
   request, and `pyfabricops cicd-check` name each item of
@@ -177,7 +199,8 @@ and made again in dev, as its ID changes then. Until then:
   pull request to `main`;
 - a deploy to another tenant stops before it calls Fabric.
 
-`pyfabricops snapshot --check` tells whether the record fits, and calls
+Delete the file to go back to a record made in each run.
+`pyfabricops snapshot --check` tells how the record stands, and calls
 nothing.
 
 Two things do not travel between tenants whatever the record: a OneLake

@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-18
+
+### Changed
+- The deploy pipeline records the IDs of dev itself: when an environment of
+  another tenant deploys its workspace and the repository holds no
+  `fabric-workspace.ids.json`, a job with the credentials of dev (`record`
+  on GitHub Actions, the stage `Record` on Azure DevOps) runs
+  `pyfabricops snapshot` and hands the record to the jobs of the other
+  tenants as an artifact. No one runs `snapshot` or commits the file when
+  an item is made, renamed or made again in dev. `pyfabricops resolve`
+  tells the pipeline when to record (`record`, `source`, and `record` on
+  each row or `<env>_record`). A committed record is still read as it is,
+  and still checked by `environments --check` and `cicd-check`; delete it
+  to go back to a record made in each run.
+- A missing `fabric-workspace.ids.json` is no longer a problem:
+  `environments --check`, `cicd-check` and `snapshot --check` say each run
+  records the IDs of dev. A local `deploy` or `cicd-check --plan` of an
+  environment of another tenant makes the record from `.env.<dev>`,
+  writing no file.
+- The `deploy` pipelines need `pyfabricops cicd-init` again: on Azure
+  DevOps, the new `recordFrom` parameter names the environment connected
+  to Git when another is in another tenant, and `environments --check`
+  tells when it does not fit `environments.yml`. On GitHub Actions the
+  deploy jobs are named after their environment (`Deploy prod`,
+  `Deploy client-b (wave 2)`).
+
+### Fixed
+- A token the service principal was refused (a wrong secret, a secret ID
+  in place of its value) ended the command with a traceback that named
+  the application. It now ends in one line with the reason Entra gives
+  (`AADSTS...`), with no ID, and the credentials to check.
+- A credential that Azure DevOps left as `$(FAB-CLIENT-SECRET)`, because
+  the variable group names it otherwise (`FAB_CLIENT_SECRET`, with `_`),
+  was sent to Entra as it is. The run now stops first and says to name the
+  variables `FAB-TENANT-ID`, `FAB-CLIENT-ID` and `FAB-CLIENT-SECRET`.
+
 ## [0.19.1] - 2026-12-18
 
 ### Fixed

@@ -152,9 +152,13 @@ connected to Git translates the IDs of dev from it, as its service
 principal cannot read dev (see
 [The record of the IDs of dev](environments.md#the-record-of-the-ids-of-dev)).
 It reads the workspace with the credentials of the environment connected
-to Git, from `.env.<environment>` or `.env`, and prints no ID. Commit the
-file; run it again when an item is made, renamed, or deleted and made
-again in dev.
+to Git, from `.env.<environment>` or `.env`, and prints no ID.
+
+The deploy pipeline runs it in each run that needs the record, when the
+repository holds none, and hands the file to the jobs of the other
+tenants. Run it yourself only to commit the record: the runs then read it
+as it is, and it must be written again when an item is made, renamed, or
+deleted and made again in dev.
 
 ```bash
 pyfabricops snapshot
@@ -163,7 +167,7 @@ pyfabricops snapshot --check
 
 | Option | What it does |
 | :--- | :--- |
-| `--check` | Tells whether the record holds every item of `fabric-workspace/`, with its logical ID, and calls nothing. Exits with 1 when it does not. |
+| `--check` | Tells how the record stands, and calls nothing: made in each run when none is committed, or whether the committed one holds every item of `fabric-workspace/`, with its logical ID. Exits with 1 when a committed record does not. |
 
 ## resolve
 
