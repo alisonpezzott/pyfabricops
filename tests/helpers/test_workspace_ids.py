@@ -218,6 +218,28 @@ class TestTranslate:
             f'{{"workspaceId": "{TARGET}", "id": "{TARGET_NOTEBOOK}"}}'
         )
 
+    def test_the_empty_workspace_of_a_copy_job_gets_the_target(
+        self, tmp_path: Path
+    ) -> None:
+        content = write(
+            tmp_path / "ingest.CopyJob" / "copyjob-content.json",
+            (
+                '{"typeProperties": {'
+                f'"workspaceId": "{THIS_WORKSPACE}", '
+                f'"artifactId": "{LAKEHOUSE_LOGICAL}", '
+                '"rootFolder": "Tables"}}'
+            ),
+        )
+
+        make_map([TARGET_LAKEHOUSE_ITEM]).translate(tmp_path)
+
+        assert content.read_text(encoding="utf-8") == (
+            '{"typeProperties": {'
+            f'"workspaceId": "{TARGET}", '
+            f'"artifactId": "{TARGET_LAKEHOUSE}", '
+            '"rootFolder": "Tables"}}'
+        )
+
     def test_the_empty_workspace_elsewhere_stays(self, tmp_path: Path) -> None:
         text = f'{{"workspaceId": "{THIS_WORKSPACE}"}}'
         content = write(tmp_path / "m.SemanticModel" / "x.json", text)
