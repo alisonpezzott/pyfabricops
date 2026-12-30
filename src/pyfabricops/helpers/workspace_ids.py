@@ -70,8 +70,11 @@ _MAPPED = (
     r"^(?!.*\.VariableLibrary[\\/])(?!.*shortcuts\.metadata\.json$)"
     r".*(?<!\.platform)$"
 )
-# In pipelines and notebooks, the empty GUID of a workspace gets the target.
-_REFERRERS = r"(pipeline-content\.json|notebook-content\.\w+)$"
+# In pipelines, notebooks, and copy jobs, the empty GUID of a workspace gets
+# the target.
+_REFERRERS = (
+    r"(pipeline-content\.json|notebook-content\.\w+|copyjob-content\.json)$"
+)
 _EMPTY_WORKSPACE = (
     r'("(?:workspaceId|default_lakehouse_workspace_id)"\s*:\s*")'
     + THIS_WORKSPACE
